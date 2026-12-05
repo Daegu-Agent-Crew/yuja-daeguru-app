@@ -1,0 +1,70 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        run: ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Show APK output
+        run: ls -lh app/build/outputs/apk/debug/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: daeguru-reader-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Publish latest-debug release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-debug
+          name: 대구루 리더 · 최신 디버그 APK
+          body: |
+            Daegu-Agent-Crew의 크루 만화 · AI 뉴스 · 논문 데크를 한 앱에서 읽는 리더입니다.
+
+            **설치**
+            1. 휴대폰에서 아래 `app-debug.apk`를 내려받습니다.
+            2. 알 수 없는 출처의 앱 설치를 허용한 뒤 APK를 실행합니다.
+
+            **탭**
+            - SF 데일리 · 삼체 데일리 · AI 뉴스 · 논문 데크
+
+            **피드백**
+            - 화면 우하단 버튼 → GitHub 이슈 등록(토큰 저장 시) 또는 브라우저 이슈 작성 화면
+            - 공개 게시판(익명) 바로 열기
+
+            빌드: `${{ github.sha }}`
+          files: app/build/outputs/apk/debug/app-debug.apk
+          overwrite_files: true
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

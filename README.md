@@ -33,8 +33,13 @@ Crew Comic · AI News · Paper Deck **통합 리더 + 피드백 앱** — Daegu-
 - 최신 빌드: [Releases · latest-debug](https://github.com/Daegu-Agent-Crew/yuja-daeguru-app/releases/tag/latest-debug)
 - 직접 내려받기: https://github.com/Daegu-Agent-Crew/yuja-daeguru-app/releases/download/latest-debug/app-debug.apk
 
-`main` 브랜치에 푸시하거나 Actions에서 **Build APK**를 수동 실행하면 GitHub Actions가
-`app-debug.apk`를 만들어 `latest-debug` Release에 올립니다.
+현재 `latest-debug` Release의 APK는 JDK 17 + Android SDK 34 + Gradle 8.7로 로컬 빌드한 것입니다
+(`./gradlew assembleDebug` → BUILD SUCCESSFUL).
+
+자동 빌드는 `.github/workflows/build-apk.yml`이 리포에 추가되면 켜집니다. 워크플로 파일은
+GitHub 연결 토큰에 `workflows` 권한이 없어 자동 푸시하지 못했고, 원본은 `ci/build-apk.yml`에도
+같은 내용으로 두었습니다. 파일이 추가되면 `main` 푸시·수동 실행마다 APK를 빌드해
+`latest-debug` Release 자산을 갱신합니다.
 
 ## GitHub 토큰 설정 (선택)
 
