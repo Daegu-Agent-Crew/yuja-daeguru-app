@@ -48,14 +48,17 @@ class MainActivity : AppCompatActivity() {
     private var current = 0
     private val io = Executors.newSingleThreadExecutor()
 
+    /** 홈(탭 첫 화면)으로 이동한 직후, 로드가 끝나면 히스토리를 비워 "뒤로"가 이전 페이지로 가지 않게 한다. */
+    private var pendingHistoryClear: WebView? = null
+
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
 
     private val versionName: String by lazy {
         try {
             @Suppress("DEPRECATION")
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.1"
         } catch (e: Exception) {
-            "1.0"
+            "1.1"
         }
     }
 
@@ -82,8 +85,30 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // 이미 선택된 탭을 다시 누르면 그 탭의 첫 화면(홈)으로 바로 이동한다.
+        bottomNav.setOnItemReselectedListener { item ->
+            val index = TABS.indexOfFirst { it.menuId == item.itemId }
+            if (index >= 0) {
+                if (index != current) selectTab(index)
+                goHome()
+            }
+        }
+
+        // 상단 뒤로가기: 웹뷰 히스토리가 있을 때만 보인다.
+        toolbar.setNavigationOnClickListener {
+            val web = pages[current].web
+            if (web.canGoBack()) {
+                web.goBack()
+                updateNavState()
+            }
+        }
+
         toolbar.setOnMenuItemClickListener { item ->
             when (item.itemId) {
+                R.id.action_home -> {
+                    goHome()
+                    true
+                }
                 R.id.action_refresh -> {
                     pages[current].web.reload()
                     true
@@ -104,6 +129,7 @@ class MainActivity : AppCompatActivity() {
                 val web = pages[current].web
                 if (web.canGoBack()) {
                     web.goBack()
+                    updateNavState()
                 } else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
@@ -191,9 +217,25 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                refreshNavState(view)
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                refreshNavState(view)
+            }
+
             override fun onPageFinished(view: WebView, url: String?) {
                 val page = pages.firstOrNull { it.web === view }
                 if (page != null) page.refresh.isRefreshing = false
+                // 홈으로 이동한 로드라면, 이전 히스토리를 버리고 이 화면을 시작점으로 만든다.
+                if (pendingHistoryClear === view) {
+                    pendingHistoryClear = null
+                    view.clearHistory()
+                }
+                refreshNavState(view)
             }
 
             override fun onReceivedError(
@@ -202,6 +244,7 @@ class MainActivity : AppCompatActivity() {
                 error: WebResourceError
             ) {
                 if (request.isForMainFrame) {
+                    if (pendingHistoryClear === view) pendingHistoryClear = null
                     val page = pages.firstOrNull { it.web === view }
                     if (page != null) page.refresh.isRefreshing = false
                     Snackbar.make(container, "페이지를 불러오지 못했습니다. 네트워크를 확인해 주세요.", Snackbar.LENGTH_LONG)
@@ -224,6 +267,50 @@ class MainActivity : AppCompatActivity() {
         toolbar.subtitle = "Daegu-Agent-Crew / ${tab.repo}"
         bottomNav.menu.findItem(tab.menuId)?.isChecked = true
         fab.contentDescription = getString(R.string.feedback) + " · " + tab.title
+        updateNavState()
+    }
+
+    /**
+     * 현재 탭의 첫 화면(홈)으로 바로 이동한다.
+     * 이미 첫 화면이면 새로고침하고, 다른 화면에서 왔다면 그 화면으로 되돌아가지 않도록
+     * 히스토리를 비워 홈을 새 시작점으로 만든다.
+     */
+    private fun goHome() {
+        val page = pages.getOrNull(current) ?: return
+        val web = page.web
+        if (isSamePage(web.url, page.tab.url)) {
+            web.reload()
+            return
+        }
+        pendingHistoryClear = web
+        web.loadUrl(page.tab.url)
+        updateNavState()
+        Snackbar.make(container, getString(R.string.home_hint, page.tab.title), Snackbar.LENGTH_SHORT).show()
+    }
+
+    private fun isSamePage(url: String?, home: String): Boolean {
+        val a = url?.let { Uri.parse(it) } ?: return false
+        val b = Uri.parse(home)
+        fun normalize(path: String?) = (path ?: "").trimEnd('/')
+        return a.scheme == b.scheme &&
+            a.host.equals(b.host, ignoreCase = true) &&
+            normalize(a.path) == normalize(b.path)
+    }
+
+    /** 상단 뒤로가기 버튼을 현재 탭의 웹뷰 히스토리에 맞춰 보이거나 숨긴다. */
+    private fun refreshNavState(web: WebView) {
+        if (pages.getOrNull(current)?.web !== web) return
+        updateNavState()
+    }
+
+    private fun updateNavState() {
+        val web = pages.getOrNull(current)?.web ?: return
+        if (web.canGoBack()) {
+            toolbar.setNavigationIcon(R.drawable.ic_arrow_back)
+            toolbar.navigationContentDescription = getString(R.string.action_back)
+        } else {
+            toolbar.navigationIcon = null
+        }
     }
 
     // ---------------------------------------------------------------- 피드백 시트
