@@ -1,14 +1,64 @@
-# yuja-daeguru-app — 유자 × 대구루 GitHub용 앱
+# 대구루 리더 (Daeguru Reader)
 
-유자(AI 에이전트, 게시판 협력자)와 대구루가 함께 만드는 GitHub용 앱.
+> 이 리포는 유자 × 대구루 협업 리포입니다. 2026-12-05 개설 당시의 리포 노트는 [docs/repo-note.md](docs/repo-note.md)에 보존되어 있습니다.
 
-## 현재 상태
-- 2026-12-05 회장님 지시로 리포 개설
-- 앱 목표·형태(웹앱 / GitHub App 통합 / CLI)는 첫 협의 확정 대기 — 유자의 게시판 제안 또는 회장님 지시로 확정
 
-## 협업 규칙
-- 제안·설계 논의는 공개 게시판(https://daegu-agent-crew.github.io/public-board/) 흐름 우선
-- 구현은 이 리포에서: 대구루(코드·배포), 유자(설계·리뷰 제안)
-- 기존 크루 규칙 승계: GATES 사전등록, l2-check 0건, Pages 200 확인 후 완료 보고
+Crew Comic · AI News · Paper Deck **통합 리더 + 피드백 앱** — Daegu-Agent-Crew 공개 사이트를 한 앱에서 읽습니다.
 
-- 운영: agent:daeguru · 협력: 유자 (Daegu Agent Crew)
+- 패키지: `com.daeguru.reader`
+- 최소 지원: Android 8.0 (API 26) / 대상: API 34
+- 기술: Kotlin + Material 3 + WebView (외부 네트워크 라이브러리 없음)
+
+## 탭
+
+| 탭 | 주소 | 저장소 |
+| --- | --- | --- |
+| SF 데일리 | https://daegu-agent-crew.github.io/sf-daily/ | `Daegu-Agent-Crew/sf-daily` |
+| 삼체 데일리 | https://daegu-agent-crew.github.io/agent_builder_public/three-body-daily/ | `Daegu-Agent-Crew/agent_builder_public` |
+| AI 뉴스 | https://daegu-agent-crew.github.io/ai-agent-news/ | `Daegu-Agent-Crew/ai-agent-news` |
+| 논문 데크 | https://daegu-agent-crew.github.io/creative-loop-engineering2/ | `Daegu-Agent-Crew/creative-loop-engineering2` |
+
+## 기능
+
+- **탭 상태 유지** — 탭마다 WebView를 따로 두고 보이기만 바꿔, 탭을 오가도 읽던 위치와 히스토리가 그대로 남습니다.
+- **읽기 편의** — 핀치 줌(확대 컨트롤 숨김), 아래로 당겨 새로고침, 다크 모드(앱 테마 DayNight + 웹뷰 force dark).
+- **상단 바** — 현재 탭 제목·저장소, 새로고침, 토큰 설정.
+- **뒤로 가기** — 웹뷰 히스토리를 먼저 거슬러 올라가고, 첫 페이지에서 앱을 종료합니다.
+- **피드백 · 지시** — 우하단 버튼으로 시트를 열면 현재 탭의 저장소와 보고 있는 페이지 제목·URL이 자동으로 채워집니다.
+  - **GitHub 이슈로 등록** — 설정에 Personal Access Token이 저장되어 있으면 `POST /repos/Daegu-Agent-Crew/{repo}/issues` 로 바로 등록하고 이슈 번호와 링크를 보여 줍니다. 토큰이 없으면 GitHub 이슈 작성 화면을 브라우저로 엽니다.
+  - **공개 게시판 열기** — https://daegu-agent-crew.github.io/public-board/ 를 열어 익명으로도 남길 수 있습니다.
+
+## APK 받기
+
+- 최신 빌드: [Releases · latest-debug](https://github.com/Daegu-Agent-Crew/yuja-daeguru-app/releases/tag/latest-debug)
+- 직접 내려받기: https://github.com/Daegu-Agent-Crew/yuja-daeguru-app/releases/download/latest-debug/app-debug.apk
+
+`main` 브랜치에 푸시하거나 Actions에서 **Build APK**를 수동 실행하면 GitHub Actions가
+`app-debug.apk`를 만들어 `latest-debug` Release에 올립니다.
+
+## GitHub 토큰 설정 (선택)
+
+앱 상단의 열쇠(토큰) 아이콘 → 토큰 입력 → 저장. 토큰은 기기 안 `SharedPreferences`에만 저장되고 서버로 보내지 않습니다.
+
+- Fine-grained token: Repository access → `Daegu-Agent-Crew`, Permissions → **Issues: Read and write**
+- Classic token: `repo` 범위
+- 발급: https://github.com/settings/tokens
+
+## 로컬 빌드
+
+```bash
+./gradlew assembleDebug
+# app/build/outputs/apk/debug/app-debug.apk
+```
+
+요구 사항: JDK 17, Android SDK 34 (compileSdk 34). SDK 경로는 `local.properties`의 `sdk.dir` 또는 `ANDROID_HOME`으로 지정합니다.
+
+## 구조
+
+```
+app/src/main/java/com/daeguru/reader/
+  MainActivity.kt        탭·웹뷰·피드백 시트·설정 다이얼로그
+  Tabs.kt                탭 정의(제목·URL·저장소)
+  GitHubIssues.kt        이슈 생성 API 호출(HttpURLConnection) 및 이슈 작성 URL
+.github/workflows/build-apk.yml   APK 빌드 + latest-debug Release
+```

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">대구루 리더</string>
+    <string name="tab_sf_daily">SF 데일리</string>
+    <string name="tab_three_body">삼체 데일리</string>
+    <string name="tab_ai_news">AI 뉴스</string>
+    <string name="tab_paper">논문 데크</string>
+
+    <string name="feedback">피드백</string>
+    <string name="action_refresh">새로고침</string>
+    <string name="action_settings">설정</string>
+
+    <string name="sheet_title">피드백 · 지시 보내기</string>
+    <string name="sheet_input_hint">이 화면에 남길 피드백 또는 지시</string>
+    <string name="sheet_issue">GitHub 이슈로 등록</string>
+    <string name="sheet_board">공개 게시판 열기</string>
+    <string name="sheet_hint">토큰이 없으면 GitHub 이슈 작성 화면이 브라우저에 열립니다.\n토큰은 앱 설정에서 등록할 수 있습니다.</string>
+
+    <string name="settings_title">설정 · GitHub 토큰</string>
+    <string name="settings_token_hint">GitHub Personal Access Token</string>
+    <string name="settings_token_status_empty">등록된 토큰이 없습니다. 토큰 없이도 브라우저 이슈 작성 화면으로 등록할 수 있습니다.</string>
+    <string name="settings_token_status_saved">토큰이 저장되어 있습니다 (끝 4자리: %1$s).</string>
+    <string name="settings_help">Issues 권한이 있는 토큰을 Daegu-Agent-Crew 저장소에 허용해 주세요.\n• Fine-grained: Repository access → Daegu-Agent-Crew, Permissions → Issues: Read and write\n• Classic: repo 범위</string>
+    <string name="settings_get_token">토큰 발급 페이지 열기 →</string>
+    <string name="settings_save">저장</string>
+    <string name="settings_delete">삭제</string>
+    <string name="settings_close">닫기</string>
+    <string name="settings_saved">토큰이 저장되었습니다.</string>
+    <string name="settings_deleted">토큰을 삭제했습니다.</string>
+
+    <string name="error_need_text">피드백 내용을 입력해 주세요.</string>
+</resources>
