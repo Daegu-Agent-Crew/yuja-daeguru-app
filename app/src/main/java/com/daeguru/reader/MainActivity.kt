@@ -3,8 +3,10 @@ package com.daeguru.reader
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,10 +23,13 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.graphics.drawable.DrawableCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.navigation.NavigationBarView
@@ -93,6 +98,9 @@ class MainActivity : AppCompatActivity() {
                 goHome()
             }
         }
+
+        // 상단 아이콘은 라이트·다크 테마 모두에서 보이도록 테마 색으로 직접 입힌다.
+        tintToolbarIcons()
 
         // 상단 뒤로가기: 웹뷰 히스토리가 있을 때만 보인다.
         toolbar.setNavigationOnClickListener {
@@ -306,12 +314,31 @@ class MainActivity : AppCompatActivity() {
     private fun updateNavState() {
         val web = pages.getOrNull(current)?.web ?: return
         if (web.canGoBack()) {
-            toolbar.setNavigationIcon(R.drawable.ic_arrow_back)
+            toolbar.navigationIcon = tintedIcon(R.drawable.ic_arrow_back)
             toolbar.navigationContentDescription = getString(R.string.action_back)
         } else {
             toolbar.navigationIcon = null
         }
     }
+
+    private fun tintToolbarIcons() {
+        listOf(R.id.action_home, R.id.action_refresh, R.id.action_settings).forEach { id ->
+            val item = toolbar.menu.findItem(id) ?: return@forEach
+            val icon = item.icon?.mutate() ?: return@forEach
+            DrawableCompat.setTintList(icon, iconTint())
+            item.icon = icon
+        }
+    }
+
+    private fun tintedIcon(resId: Int): Drawable? {
+        val icon = AppCompatResources.getDrawable(this, resId)?.mutate() ?: return null
+        DrawableCompat.setTintList(icon, iconTint())
+        return icon
+    }
+
+    private fun iconTint(): ColorStateList = ColorStateList.valueOf(
+        MaterialColors.getColor(toolbar, com.google.android.material.R.attr.colorOnSurface)
+    )
 
     // ---------------------------------------------------------------- 피드백 시트
 
