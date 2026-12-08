@@ -74,6 +74,25 @@ class MainActivity : AppCompatActivity() {
 
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
 
+    /** 시스템 뒤로가기 — 히스토리 → 탭 첫 화면 → 앱 종료 순서. */
+    private val backCallback = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            if (customView != null) {
+                hideCustomView()
+                return
+            }
+            if (goBackWithWatchdog()) return
+            val page = pages.getOrNull(current)
+            if (page != null && !isAtHome(webUrl(page.web), page.tab.url)) {
+                goHome()
+                return
+            }
+            // 탭 첫 화면에서는 앱을 닫는다(안드로이드 기본 동작).
+            isEnabled = false
+            onBackPressedDispatcher.onBackPressed()
+        }
+    }
+
     private val versionName: String by lazy {
         try {
             @Suppress("DEPRECATION")
@@ -144,15 +163,7 @@ class MainActivity : AppCompatActivity() {
         fab.setOnClickListener { showFeedbackSheet() }
         fab.contentDescription = getString(R.string.feedback) + " · " + TABS[current].title
 
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (customView != null) {
-                    hideCustomView()
-                    return
-                }
-                navigateBackOrHome()
-            }
-        })
+        onBackPressedDispatcher.addCallback(this, backCallback)
 
         selectTab(0)
     }
@@ -362,31 +373,41 @@ class MainActivity : AppCompatActivity() {
      * 히스토리가 있는데도 화면이 바뀌지 않으면(해시 라우팅 함정 등) 히스토리를 버리고 첫 화면으로 탈출한다.
      */
     private fun navigateBackOrHome() {
-        val page = pages.getOrNull(current) ?: return
+        if (!goBackWithWatchdog()) goHome()
+    }
+
+    /** 히스토리가 있으면 뒤로 간다. 실제로 이동을 시도했으면 true. */
+    private fun goBackWithWatchdog(): Boolean {
+        val page = pages.getOrNull(current) ?: return false
         val web = page.web
         val before = webUrl(web)
-        if (before == null || before.isBlank() || before == ABOUT_BLANK || !canGoBack(web)) {
-            goHome()
-            return
-        }
+        if (before.isNullOrBlank() || before == ABOUT_BLANK || !canGoBack(web)) return false
         try {
             web.goBack()
         } catch (e: Exception) {
-            goHome()
-            return
+            return false
         }
         updateNavState()
-        // 같은 문서 안의 해시 이동은 onPageFinished가 오지 않으므로, 조금 기다려 실제로 움직였는지 본다.
+        // 같은 문서 안의 해시 이동은 로드 콜백이 오지 않으므로, 조금 기다려 실제로 움직였는지 본다.
         web.postDelayed({
             if (pages.getOrNull(current)?.web !== web) return@postDelayed
             val now = webUrl(web)
-            if (now == null || now.isBlank() || now == ABOUT_BLANK) {
-                goHome()
-            } else if (now == before) {
-                Snackbar.make(container, R.string.back_fallback, Snackbar.LENGTH_SHORT).show()
-                goHome()
+            when {
+                now.isNullOrBlank() || now == ABOUT_BLANK -> goHome()
+                now == before && webProgress(web) >= 100 -> {
+                    // 눌렀는데도 화면이 그대로다 → 히스토리를 버리고 빠져나온다.
+                    Snackbar.make(container, R.string.back_fallback, Snackbar.LENGTH_SHORT).show()
+                    goHome()
+                }
             }
         }, BACK_WATCHDOG_MS)
+        return true
+    }
+
+    private fun webProgress(web: WebView): Int = try {
+        web.progress
+    } catch (e: Exception) {
+        0
     }
 
     /**
@@ -499,7 +520,11 @@ class MainActivity : AppCompatActivity() {
             // 이미 붙어 있지 않으면 무시한다.
         }
         customView = null
-        customViewCallback?.onCustomViewHidden()
+        try {
+            customViewCallback?.onCustomViewHidden()
+        } catch (e: Exception) {
+            // 이미 닫힌 전체 화면이면 무시한다.
+        }
         customViewCallback = null
     }
 
@@ -708,7 +733,7 @@ class MainActivity : AppCompatActivity() {
         private const val ID_GAME = "game"
 
         /** 뒤로가기가 실제로 화면을 바꿨는지 확인하기까지 기다리는 시간. */
-        private const val BACK_WATCHDOG_MS = 800L
+        private const val BACK_WATCHDOG_MS = 1400L
 
         /** 홈 이동 뒤 히스토리를 정리하기까지 기다리는 시간(같은 문서 이동은 로드 콜백이 없다). */
         private const val HISTORY_CLEAR_MS = 700L
