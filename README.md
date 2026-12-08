@@ -3,21 +3,22 @@
 > 이 리포는 유자 × 대구루 협업 리포입니다. 2026-12-05 개설 당시의 리포 노트는 [docs/repo-note.md](docs/repo-note.md)에 보존되어 있습니다.
 
 
-Crew Comic · AI News · Paper Deck · **Game** 통합 리더 + 피드백 앱 — Daegu-Agent-Crew 공개 사이트를 한 앱에서 읽고 플레이합니다.
+Crew Comic · AI News · Paper Deck · Requests · **Game** 통합 리더 + 피드백 앱 — Daegu-Agent-Crew 공개 사이트를 한 앱에서 읽고 플레이합니다.
 
 - 패키지: `com.daeguru.reader`
 - 최소 지원: Android 8.0 (API 26) / 대상: API 34
 - 기술: Kotlin + Material 3 + WebView (외부 네트워크 라이브러리 없음)
-- 최신 버전: **1.2** (versionCode 3) — 논문 데크(요구사항 관리) 뒤로가기 함정 수정 + 게임 탭 추가
+- 최신 버전: **1.3** (versionCode 4) — 논문 데크와 요구사항 관리를 다른 목적지로 분리, 하단 탭 6개
 
-## 탭
+## 탭 (6개)
 
 | 탭 | 주소 | 저장소 |
 | --- | --- | --- |
 | SF 데일리 | https://daegu-agent-crew.github.io/sf-daily/ | `Daegu-Agent-Crew/sf-daily` |
 | 삼체 데일리 | https://daegu-agent-crew.github.io/agent_builder_public/three-body-daily/ | `Daegu-Agent-Crew/agent_builder_public` |
 | AI 뉴스 | https://daegu-agent-crew.github.io/ai-agent-news/ | `Daegu-Agent-Crew/ai-agent-news` |
-| 논문 데크 | https://daegu-agent-crew.github.io/creative-loop-engineering2/ | `Daegu-Agent-Crew/creative-loop-engineering2` |
+| 논문 데크 | https://daegu-agent-crew.github.io/creative-loop-engineering2/research/auto-trading-paper-daily/ | `Daegu-Agent-Crew/creative-loop-engineering2` |
+| 요구사항 | https://daegu-agent-crew.github.io/creative-loop-engineering2/#/requests | `Daegu-Agent-Crew/creative-loop-engineering2` |
 | 게임 | https://daegu-agent-crew.github.io/game-studio-infra/ | `Daegu-Agent-Crew/game-studio-infra` |
 
 ## 기능
@@ -31,6 +32,21 @@ Crew Comic · AI News · Paper Deck · **Game** 통합 리더 + 피드백 앱 �
 - **피드백 · 지시** — 우하단 버튼으로 시트를 열면 현재 탭의 저장소와 보고 있는 페이지 제목·URL이 자동으로 채워집니다.
   - **GitHub 이슈로 등록** — 설정에 Personal Access Token이 저장되어 있으면 `POST /repos/Daegu-Agent-Crew/{repo}/issues` 로 바로 등록하고 이슈 번호와 링크를 보여 줍니다. 토큰이 없으면 GitHub 이슈 작성 화면을 브라우저로 엽니다.
   - **공개 게시판 열기** — https://daegu-agent-crew.github.io/public-board/ 를 열어 익명으로도 남길 수 있습니다.
+
+## v1.3에서 바꾼 것 — 논문 데크 / 요구사항 관리 분리
+
+v1.2까지 "논문 데크" 탭이 실제로는 `creative-loop-engineering2` 루트(**요구사항 관리 SPA**)를 열고 있어서,
+덱을 보려는 탭과 요구사항을 보는 탭이 같은 화면이었습니다. v1.3은 둘을 나눕니다.
+
+- **논문 데크** → `…/creative-loop-engineering2/research/auto-trading-paper-daily/`
+  매일 07:30 KST 갱신되는 논문 발표 **아카이브 목록**(11장 덱 + 6컷 만화). 덱을 고르면 그 덱이 열리고,
+  덱 안 슬라이드 이동은 덱 자체의 `←`/`→` 버튼이 맡습니다. 그래서 앱의 `←`는 덱 안에서 **한 번에 목록으로** 나갑니다.
+- **요구사항** → `…/creative-loop-engineering2/#/requests`
+  CLE2 요구사항 관리 SPA의 요구사항 목록. 해시 라우팅이라 v1.2의 프래그먼트 비교·홈 복귀 로직이 그대로 필요합니다.
+- **하단 탭 바 교체** — `BottomNavigationView`는 메뉴가 5개를 넘으면 `IllegalArgumentException`을 던집니다.
+  `BottomTabBar`(가로 LinearLayout, 데이터로 생성)로 바꿔 6개를 같은 모양(아이콘 + 짧은 라벨 + 선택 알약)으로 넣었습니다.
+  라벨은 10sp(자동 축소 8sp)라 320dp 폭에서도 잘리지 않고, 야간 모드에서는 선택 색을 밝혀 읽히게 했습니다.
+  재탭 = 그 탭 첫 화면 복귀는 그대로입니다.
 
 ## v1.2에서 고친 것 — "요구사항 관리 갔다가 못 돌아옴"
 

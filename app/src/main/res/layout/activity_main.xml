@@ -40,11 +40,9 @@
             app:srcCompat="@drawable/ic_feedback" />
     </FrameLayout>
 
-    <com.google.android.material.bottomnavigation.BottomNavigationView
-        android:id="@+id/bottom_nav"
+    <com.daeguru.reader.BottomTabBar
+        android:id="@+id/bottom_tabs"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        app:labelVisibilityMode="auto"
-        app:menu="@menu/bottom_nav_menu" />
+        android:layout_height="wrap_content" />
 
 </LinearLayout>

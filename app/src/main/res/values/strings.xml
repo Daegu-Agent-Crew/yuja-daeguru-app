@@ -5,10 +5,12 @@
     <string name="tab_three_body">삼체 데일리</string>
     <string name="tab_ai_news">AI 뉴스</string>
     <string name="tab_paper">논문 데크</string>
+    <string name="tab_requests">요구사항 관리</string>
     <string name="tab_game">게임</string>
 
     <string name="feedback">피드백</string>
     <string name="action_back">뒤로</string>
+    <string name="action_back_list">목록으로</string>
     <string name="action_back_home">뒤로 · 갈 곳이 없으면 탭 처음으로</string>
     <string name="back_fallback">이전 화면으로 넘어가지 못해 탭 처음 화면으로 이동했습니다</string>
     <string name="action_home">탭 처음으로</string>

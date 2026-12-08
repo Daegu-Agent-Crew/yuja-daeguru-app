@@ -35,15 +35,21 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.FloatingActionButton
-import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.snackbar.Snackbar
 import java.util.concurrent.Executors
 
 /**
- * 대구루 리더 — 크루 만화 · AI 뉴스 · 논문 데크 · 게임 통합 리더.
+ * 대구루 리더 — 크루 만화 · AI 뉴스 · 논문 데크 · 요구사항 · 게임 통합 리더.
  *
  * 탭마다 WebView를 하나씩 미리 만들어 두고 보이기/숨기기만 하므로
  * 탭을 오가도 읽던 위치(스크롤·히스토리)가 유지된다.
+ *
+ * v1.3 변경 — 목적지 6개로 확장하고 “논문 데크”와 “요구사항 관리”를 분리:
+ *  - `BottomNavigationView`는 항목이 5개를 넘으면 예외를 던지므로, 데이터로 만드는
+ *    6칸 하단 탭 바([BottomTabBar])로 교체했다. 아이콘 + 짧은 라벨 + 선택 알약, 재탭하면 첫 화면.
+ *  - 논문 데크는 `research/auto-trading-paper-daily/`(매일 올라오는 발표 덱 목록),
+ *    요구사항 관리는 `creative-loop-engineering2/#/requests`(요구사항 SPA)로 나뉜다.
+ *  - 논문 덱 상세에서는 앱의 ← 가 덱 목록으로 나간다(슬라이드 이동은 덱 자체의 ←/→).
  *
  * v1.2 변경 — "갔다가 못 돌아오는" 문제 해결:
  *  - 탭 첫 화면 비교에 URL 프래그먼트(#/...)까지 포함한다. 논문 데크(creative-loop-engineering2)는
@@ -58,7 +64,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var container: FrameLayout
     private lateinit var toolbar: MaterialToolbar
-    private lateinit var bottomNav: NavigationBarView
+    private lateinit var bottomTabs: BottomTabBar
     private lateinit var fab: FloatingActionButton
 
     private val pages = ArrayList<Page>()
@@ -110,25 +116,19 @@ class MainActivity : AppCompatActivity() {
 
         container = findViewById(R.id.web_container)
         toolbar = findViewById(R.id.toolbar)
-        bottomNav = findViewById(R.id.bottom_nav)
+        bottomTabs = findViewById(R.id.bottom_tabs)
         fab = findViewById(R.id.fab_feedback)
 
         TABS.forEach { tab -> pages.add(createPage(tab)) }
 
-        bottomNav.setOnItemSelectedListener { item ->
-            val index = TABS.indexOfFirst { it.menuId == item.itemId }
-            if (index >= 0) {
+        bottomTabs.setTabs(TABS)
+        bottomTabs.listener = object : BottomTabBar.Listener {
+            override fun onTabSelected(index: Int) {
                 selectTab(index)
-                true
-            } else {
-                false
             }
-        }
 
-        // 이미 선택된 탭을 다시 누르면 그 탭의 첫 화면(홈)으로 바로 이동한다.
-        bottomNav.setOnItemReselectedListener { item ->
-            val index = TABS.indexOfFirst { it.menuId == item.itemId }
-            if (index >= 0) {
+            // 이미 선택된 탭을 다시 누르면 그 탭의 첫 화면(홈)으로 바로 이동한다.
+            override fun onTabReselected(index: Int) {
                 if (index != current) selectTab(index)
                 goHome()
             }
@@ -360,8 +360,8 @@ class MainActivity : AppCompatActivity() {
         }
         val tab = TABS[index]
         toolbar.title = tab.title
-        toolbar.subtitle = "Daegu-Agent-Crew / ${tab.repo}"
-        bottomNav.menu.findItem(tab.menuId)?.isChecked = true
+        toolbar.subtitle = tab.subtitle
+        bottomTabs.select(index)
         fab.contentDescription = getString(R.string.feedback) + " · " + tab.title
         updateNavState()
     }
@@ -371,9 +371,30 @@ class MainActivity : AppCompatActivity() {
     /**
      * 뒤로가기 한 번. 히스토리가 없으면 탭 첫 화면으로 나가고,
      * 히스토리가 있는데도 화면이 바뀌지 않으면(해시 라우팅 함정 등) 히스토리를 버리고 첫 화면으로 탈출한다.
+     *
+     * 단, 논문 덱처럼 상세 화면 안에서 슬라이드를 넘기는 사이트는 상세 경로에 있는 동안
+     * 앱의 ← 가 곧장 목록([ReaderTab.detailPathPrefix]의 탭 첫 화면)으로 나간다. 슬라이드 이동은
+     * 그 사이트 자체의 ←/→ 버튼이 맡는다(그래서 슬라이드 11장에서 목록으로 나가려고 11번 누를 필요가 없다).
      */
     private fun navigateBackOrHome() {
+        val page = pages.getOrNull(current)
+        val tab = page?.tab
+        val url = page?.let { webUrl(it.web) }
+        if (tab != null && url != null && isInsideDetail(url, tab)) {
+            goHome()
+            return
+        }
         if (!goBackWithWatchdog()) goHome()
+    }
+
+    /** 지금 화면이 탭 첫 화면이 아니라 `detailPathPrefix` 아래의 상세 화면인지. */
+    private fun isInsideDetail(url: String, tab: ReaderTab): Boolean {
+        val prefix = tab.detailPathPrefix ?: return false
+        if (isAtHome(url, tab.url)) return false
+        val path = Uri.parse(url).path ?: return false
+        val base = Uri.parse(prefix).path ?: return false
+        val normalized = if (base.endsWith("/")) base else "$base/"
+        return path.startsWith(normalized) && path != base
     }
 
     /** 히스토리가 있으면 뒤로 간다. 실제로 이동을 시도했으면 true. */
@@ -486,11 +507,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateNavState() {
-        val web = pages.getOrNull(current)?.web ?: return
-        toolbar.navigationContentDescription = if (canGoBack(web)) {
-            getString(R.string.action_back)
-        } else {
-            getString(R.string.action_back_home)
+        val page = pages.getOrNull(current) ?: return
+        val web = page.web
+        val url = webUrl(web)
+        toolbar.navigationContentDescription = when {
+            url != null && isInsideDetail(url, page.tab) -> getString(R.string.action_back_list)
+            canGoBack(web) -> getString(R.string.action_back)
+            else -> getString(R.string.action_back_home)
         }
     }
 
@@ -726,7 +749,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val PREFS_NAME = "daeguru_reader"
         private const val KEY_TOKEN = "github_token"
-        private const val FALLBACK_VERSION = "1.2"
+        private const val FALLBACK_VERSION = "1.3"
         private const val ABOUT_BLANK = "about:blank"
 
         /** 게임 탭 id — 이 탭만 확대/새로고침 제스처를 끄고 WebGL 화면에 맞춘다. */
