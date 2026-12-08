@@ -1,6 +1,7 @@
 package com.daeguru.reader
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -12,6 +13,8 @@ import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
+import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -37,10 +40,19 @@ import com.google.android.material.snackbar.Snackbar
 import java.util.concurrent.Executors
 
 /**
- * 대구루 리더 — 크루 만화 · AI 뉴스 · 논문 데크 통합 리더.
+ * 대구루 리더 — 크루 만화 · AI 뉴스 · 논문 데크 · 게임 통합 리더.
  *
  * 탭마다 WebView를 하나씩 미리 만들어 두고 보이기/숨기기만 하므로
  * 탭을 오가도 읽던 위치(스크롤·히스토리)가 유지된다.
+ *
+ * v1.2 변경 — "갔다가 못 돌아오는" 문제 해결:
+ *  - 탭 첫 화면 비교에 URL 프래그먼트(#/...)까지 포함한다. 논문 데크(creative-loop-engineering2)는
+ *    해시 라우팅 SPA라서, 경로만 비교하던 v1.1에서는 ⌂ 홈·탭 재선택이 reload()만 하고
+ *    보던 화면(예: #/requests)에 그대로 머물렀다.
+ *  - 상단 뒤로가기(←)를 항상 보이게 하고, 돌아갈 히스토리가 없으면 탭 첫 화면으로 나간다.
+ *  - 뒤로가기를 눌렀는데 화면(URL)이 그대로면 막힌 것으로 보고 히스토리를 버리고 첫 화면으로 탈출한다.
+ *  - 렌더 프로세스가 죽어 흰 화면에 갇히면(WebGL 게임 탭에서 흔함) 그 탭의 WebView를 새로 만든다.
+ *  - 전체 화면(HTML5 fullscreen) 요청과 target="_blank"/window.open 링크를 앱 안에서 처리한다.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -56,18 +68,22 @@ class MainActivity : AppCompatActivity() {
     /** 홈(탭 첫 화면)으로 이동한 직후, 로드가 끝나면 히스토리를 비워 "뒤로"가 이전 페이지로 가지 않게 한다. */
     private var pendingHistoryClear: WebView? = null
 
+    /** HTML5 전체 화면(게임·영상) 중인 뷰. */
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
 
     private val versionName: String by lazy {
         try {
             @Suppress("DEPRECATION")
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.1"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: FALLBACK_VERSION
         } catch (e: Exception) {
-            "1.1"
+            FALLBACK_VERSION
         }
     }
 
-    private class Page(val tab: ReaderTab, val refresh: SwipeRefreshLayout, val web: WebView)
+    private class Page(val tab: ReaderTab, val refresh: SwipeRefreshLayout, var web: WebView)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -102,14 +118,10 @@ class MainActivity : AppCompatActivity() {
         // 상단 아이콘은 라이트·다크 테마 모두에서 보이도록 테마 색으로 직접 입힌다.
         tintToolbarIcons()
 
-        // 상단 뒤로가기: 웹뷰 히스토리가 있을 때만 보인다.
-        toolbar.setNavigationOnClickListener {
-            val web = pages[current].web
-            if (web.canGoBack()) {
-                web.goBack()
-                updateNavState()
-            }
-        }
+        // 상단 뒤로가기: 히스토리가 있으면 되돌아가고, 없으면 탭 첫 화면으로 나간다.
+        toolbar.navigationIcon = tintedIcon(R.drawable.ic_arrow_back)
+        toolbar.navigationContentDescription = getString(R.string.action_back_home)
+        toolbar.setNavigationOnClickListener { navigateBackOrHome() }
 
         toolbar.setOnMenuItemClickListener { item ->
             when (item.itemId) {
@@ -134,14 +146,11 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                val web = pages[current].web
-                if (web.canGoBack()) {
-                    web.goBack()
-                    updateNavState()
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
+                if (customView != null) {
+                    hideCustomView()
+                    return
                 }
+                navigateBackOrHome()
             }
         })
 
@@ -149,16 +158,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        hideCustomView()
         io.shutdown()
         pages.forEach { it.web.destroy() }
         pages.clear()
         super.onDestroy()
     }
 
+    override fun onPause() {
+        pages.getOrNull(current)?.web?.onPause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        pages.getOrNull(current)?.web?.onResume()
+    }
+
     // ---------------------------------------------------------------- 탭 / 리더
 
     private fun createPage(tab: ReaderTab): Page {
         val web = buildWebView(tab)
+        val isGame = tab.id == ID_GAME
         val refresh = SwipeRefreshLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -174,6 +195,8 @@ class MainActivity : AppCompatActivity() {
             setColorSchemeColors(getColorCompat(R.color.brand_primary))
             setOnRefreshListener { web.reload() }
             setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 || web.canScrollVertically(-1) }
+            // 게임 화면에서는 아래로 끄는 제스처가 새로고침에 먹히지 않게 끈다.
+            isEnabled = !isGame
         }
         container.addView(refresh)
         return Page(tab, refresh, web)
@@ -182,27 +205,48 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
     private fun buildWebView(tab: ReaderTab): WebView {
+        val isGame = tab.id == ID_GAME
         val web = WebView(this)
         web.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         )
-        web.setBackgroundColor(if (isNightMode()) Color.parseColor("#121212") else Color.WHITE)
+        web.setBackgroundColor(
+            if (isGame) Color.parseColor("#101018")
+            else if (isNightMode()) Color.parseColor("#121212") else Color.WHITE
+        )
+        web.isVerticalScrollBarEnabled = !isGame
+        web.isHorizontalScrollBarEnabled = false
+        web.overScrollMode = if (isGame) View.OVER_SCROLL_NEVER else View.OVER_SCROLL_IF_CONTENT_SCROLLS
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            setSupportZoom(true)
-            builtInZoomControls = true
+            databaseEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            // 게임(Three.js/WebGL)은 캔버스 제스처를 그대로 받아야 해서 확대·축소 UI를 끈다.
+            setSupportZoom(!isGame)
+            builtInZoomControls = !isGame
             displayZoomControls = false
             useWideViewPort = true
             loadWithOverviewMode = false
             cacheMode = WebSettings.LOAD_DEFAULT
-            mediaPlaybackRequiresUserGesture = false
+            // target="_blank" 링크는 같은 WebView에서 열어 히스토리(뒤로)를 유지한다.
+            setSupportMultipleWindows(false)
+            allowFileAccess = false
+            allowContentAccess = false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                forceDark = if (isNightMode()) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+                forceDark = if (isNightMode() && !isGame) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
             }
         }
-        web.webChromeClient = WebChromeClient()
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                showCustomView(view, callback)
+            }
+
+            override fun onHideCustomView() {
+                hideCustomView()
+            }
+        }
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView,
@@ -260,9 +304,42 @@ class MainActivity : AppCompatActivity() {
                         .show()
                 }
             }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                // 렌더러가 죽으면 그 WebView는 아무것도 하지 못한다(흰 화면에 갇힘).
+                // 그 탭만 새 WebView로 다시 만들어 준다.
+                val page = pages.firstOrNull { it.web === view } ?: return true
+                rebuildPage(page)
+                Snackbar.make(container, "화면이 다시 시작되었습니다.", Snackbar.LENGTH_LONG)
+                    .setAction("새로고침") { page.web.reload() }
+                    .show()
+                return true
+            }
         }
         web.loadUrl(tab.url)
         return web
+    }
+
+    /** 렌더 프로세스가 죽은 탭의 WebView를 새로 만든다. */
+    private fun rebuildPage(page: Page) {
+        val old = page.web
+        try {
+            page.refresh.removeView(old)
+            old.stopLoading()
+            old.destroy()
+        } catch (e: Exception) {
+            // 이미 정리된 경우는 무시한다.
+        }
+        val fresh = buildWebView(page.tab)
+        page.refresh.addView(
+            fresh,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        page.web = fresh
+        updateNavState()
     }
 
     private fun selectTab(index: Int) {
@@ -278,34 +355,110 @@ class MainActivity : AppCompatActivity() {
         updateNavState()
     }
 
+    // ---------------------------------------------------------------- 뒤로 / 홈
+
     /**
-     * 현재 탭의 첫 화면(홈)으로 바로 이동한다.
-     * 이미 첫 화면이면 새로고침하고, 다른 화면에서 왔다면 그 화면으로 되돌아가지 않도록
-     * 히스토리를 비워 홈을 새 시작점으로 만든다.
+     * 뒤로가기 한 번. 히스토리가 없으면 탭 첫 화면으로 나가고,
+     * 히스토리가 있는데도 화면이 바뀌지 않으면(해시 라우팅 함정 등) 히스토리를 버리고 첫 화면으로 탈출한다.
+     */
+    private fun navigateBackOrHome() {
+        val page = pages.getOrNull(current) ?: return
+        val web = page.web
+        val before = webUrl(web)
+        if (before == null || before.isBlank() || before == ABOUT_BLANK || !canGoBack(web)) {
+            goHome()
+            return
+        }
+        try {
+            web.goBack()
+        } catch (e: Exception) {
+            goHome()
+            return
+        }
+        updateNavState()
+        // 같은 문서 안의 해시 이동은 onPageFinished가 오지 않으므로, 조금 기다려 실제로 움직였는지 본다.
+        web.postDelayed({
+            if (pages.getOrNull(current)?.web !== web) return@postDelayed
+            val now = webUrl(web)
+            if (now == null || now.isBlank() || now == ABOUT_BLANK) {
+                goHome()
+            } else if (now == before) {
+                Snackbar.make(container, R.string.back_fallback, Snackbar.LENGTH_SHORT).show()
+                goHome()
+            }
+        }, BACK_WATCHDOG_MS)
+    }
+
+    /**
+     * 현재 탭의 첫 화면(홈)으로 돌아간다.
+     *
+     * 첫 화면 비교에 프래그먼트(#/...)까지 넣었으므로, 해시 라우팅 SPA에서도 홈이 실제로 동작한다.
+     * 홈으로 간 뒤에는 히스토리를 비워 "뒤로"가 보던 화면으로 끌려가지 않게 한다.
      */
     private fun goHome() {
         val page = pages.getOrNull(current) ?: return
         val web = page.web
-        if (isSamePage(web.url, page.tab.url)) {
+        val home = page.tab.url
+
+        if (isAtHome(webUrl(web), home)) {
+            // 이미 첫 화면 — 새로고침하고, 남아 있는 히스토리도 정리한다.
             web.reload()
+            web.postDelayed({
+                if (pages.getOrNull(current)?.web === web && isAtHome(webUrl(web), home)) {
+                    pendingHistoryClear = null
+                    web.clearHistory()
+                    updateNavState()
+                }
+            }, HISTORY_CLEAR_MS)
             return
         }
-        pendingHistoryClear = web
-        web.loadUrl(page.tab.url)
-        updateNavState()
+
         Snackbar.make(container, getString(R.string.home_hint, page.tab.title), Snackbar.LENGTH_SHORT).show()
+        pendingHistoryClear = web
+        web.loadUrl(home)
+        // 해시 라우팅 SPA처럼 문서가 다시 로드되지 않는 경우엔 onPageFinished가 오지 않는다.
+        // 그때는 잠시 뒤에 직접 히스토리를 정리한다.
+        web.postDelayed({
+            if (pages.getOrNull(current)?.web !== web) return@postDelayed
+            if (isAtHome(webUrl(web), home)) {
+                pendingHistoryClear = null
+                web.clearHistory()
+                updateNavState()
+            }
+        }, HISTORY_CLEAR_MS)
+        updateNavState()
     }
 
-    private fun isSamePage(url: String?, home: String): Boolean {
-        val a = url?.let { Uri.parse(it) } ?: return false
+    /**
+     * 지금 보고 있는 화면이 그 탭의 첫 화면인지.
+     * v1.1은 경로만 비교해서 `#/requests` 같은 해시 라우팅 화면도 "첫 화면"으로 착각했다(그래서 홈이 안 먹혔다).
+     */
+    private fun isAtHome(url: String?, home: String): Boolean {
+        if (url.isNullOrBlank()) return false
+        if (url == home) return true
+        val a = Uri.parse(url)
         val b = Uri.parse(home)
-        fun normalize(path: String?) = (path ?: "").trimEnd('/')
+        fun path(p: String?) = (p ?: "/").trimEnd('/')
+        fun fragment(f: String?) = (f ?: "").trimEnd('/')
         return a.scheme == b.scheme &&
             a.host.equals(b.host, ignoreCase = true) &&
-            normalize(a.path) == normalize(b.path)
+            path(a.path) == path(b.path) &&
+            fragment(a.fragment) == fragment(b.fragment)
     }
 
-    /** 상단 뒤로가기 버튼을 현재 탭의 웹뷰 히스토리에 맞춰 보이거나 숨긴다. */
+    private fun canGoBack(web: WebView): Boolean = try {
+        web.canGoBack()
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun webUrl(web: WebView): String? = try {
+        web.url
+    } catch (e: Exception) {
+        null
+    }
+
+    /** 상단 뒤로가기 버튼 설명을 현재 탭의 웹뷰 히스토리에 맞춘다. */
     private fun refreshNavState(web: WebView) {
         if (pages.getOrNull(current)?.web !== web) return
         updateNavState()
@@ -313,13 +466,44 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateNavState() {
         val web = pages.getOrNull(current)?.web ?: return
-        if (web.canGoBack()) {
-            toolbar.navigationIcon = tintedIcon(R.drawable.ic_arrow_back)
-            toolbar.navigationContentDescription = getString(R.string.action_back)
+        toolbar.navigationContentDescription = if (canGoBack(web)) {
+            getString(R.string.action_back)
         } else {
-            toolbar.navigationIcon = null
+            getString(R.string.action_back_home)
         }
     }
+
+    // ---------------------------------------------------------------- 전체 화면
+
+    private fun showCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
+        if (customView != null) {
+            callback.onCustomViewHidden()
+            return
+        }
+        customView = view
+        customViewCallback = callback
+        (window.decorView as ViewGroup).addView(
+            view,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+    }
+
+    private fun hideCustomView() {
+        val view = customView ?: return
+        try {
+            (window.decorView as ViewGroup).removeView(view)
+        } catch (e: Exception) {
+            // 이미 붙어 있지 않으면 무시한다.
+        }
+        customView = null
+        customViewCallback?.onCustomViewHidden()
+        customViewCallback = null
+    }
+
+    // ---------------------------------------------------------------- 아이콘 색
 
     private fun tintToolbarIcons() {
         listOf(R.id.action_home, R.id.action_refresh, R.id.action_settings).forEach { id ->
@@ -492,6 +676,15 @@ class MainActivity : AppCompatActivity() {
     private fun openExternal(uri: Uri) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, uri))
+            return
+        } catch (e: ActivityNotFoundException) {
+            // 아래에서 intent:// 형식을 한 번 더 시도한다.
+        } catch (e: Exception) {
+            // 아래에서 intent:// 형식을 한 번 더 시도한다.
+        }
+        try {
+            val intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+            startActivity(intent)
         } catch (e: Exception) {
             Snackbar.make(container, "링크를 열 수 없습니다: $uri", Snackbar.LENGTH_LONG).show()
         }
@@ -508,5 +701,16 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val PREFS_NAME = "daeguru_reader"
         private const val KEY_TOKEN = "github_token"
+        private const val FALLBACK_VERSION = "1.2"
+        private const val ABOUT_BLANK = "about:blank"
+
+        /** 게임 탭 id — 이 탭만 확대/새로고침 제스처를 끄고 WebGL 화면에 맞춘다. */
+        private const val ID_GAME = "game"
+
+        /** 뒤로가기가 실제로 화면을 바꿨는지 확인하기까지 기다리는 시간. */
+        private const val BACK_WATCHDOG_MS = 800L
+
+        /** 홈 이동 뒤 히스토리를 정리하기까지 기다리는 시간(같은 문서 이동은 로드 콜백이 없다). */
+        private const val HISTORY_CLEAR_MS = 700L
     }
 }

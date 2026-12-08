@@ -3,12 +3,12 @@
 > 이 리포는 유자 × 대구루 협업 리포입니다. 2026-12-05 개설 당시의 리포 노트는 [docs/repo-note.md](docs/repo-note.md)에 보존되어 있습니다.
 
 
-Crew Comic · AI News · Paper Deck **통합 리더 + 피드백 앱** — Daegu-Agent-Crew 공개 사이트를 한 앱에서 읽습니다.
+Crew Comic · AI News · Paper Deck · **Game** 통합 리더 + 피드백 앱 — Daegu-Agent-Crew 공개 사이트를 한 앱에서 읽고 플레이합니다.
 
 - 패키지: `com.daeguru.reader`
 - 최소 지원: Android 8.0 (API 26) / 대상: API 34
 - 기술: Kotlin + Material 3 + WebView (외부 네트워크 라이브러리 없음)
-- 최신 버전: **1.1** (versionCode 2) — 상단 뒤로·홈 버튼과 탭 재선택으로 첫 화면 복귀 추가
+- 최신 버전: **1.2** (versionCode 3) — 논문 데크(요구사항 관리) 뒤로가기 함정 수정 + 게임 탭 추가
 
 ## 탭
 
@@ -18,18 +18,46 @@ Crew Comic · AI News · Paper Deck **통합 리더 + 피드백 앱** — Daegu-
 | 삼체 데일리 | https://daegu-agent-crew.github.io/agent_builder_public/three-body-daily/ | `Daegu-Agent-Crew/agent_builder_public` |
 | AI 뉴스 | https://daegu-agent-crew.github.io/ai-agent-news/ | `Daegu-Agent-Crew/ai-agent-news` |
 | 논문 데크 | https://daegu-agent-crew.github.io/creative-loop-engineering2/ | `Daegu-Agent-Crew/creative-loop-engineering2` |
+| 게임 | https://daegu-agent-crew.github.io/game-studio-infra/ | `Daegu-Agent-Crew/game-studio-infra` |
 
 ## 기능
 
 - **탭 상태 유지** — 탭마다 WebView를 따로 두고 보이기만 바꿔, 탭을 오가도 읽던 위치와 히스토리가 그대로 남습니다.
 - **읽기 편의** — 핀치 줌(확대 컨트롤 숨김), 아래로 당겨 새로고침, 다크 모드(앱 테마 DayNight + 웹뷰 force dark).
 - **상단 바** — 현재 탭 제목·저장소, **탭 처음으로(⌂)**, 새로고침, 토큰 설정.
-- **뒤로 가기(`←`)** — 웹뷰 히스토리가 있을 때 상단 왼쪽에 화살표가 나타나고, 누르면 이전 페이지로 돌아갑니다. 하드웨어 뒤로가기도 같은 순서로 동작하고, 첫 페이지에서 앱을 종료합니다.
+- **뒤로 가기(`←`)** — 항상 상단 왼쪽에 보입니다. 웹뷰 히스토리가 있으면 이전 화면으로, 없으면 그 탭의 첫 화면으로 나갑니다. 하드웨어·제스처 뒤로가기도 같은 순서로 동작합니다.
 - **탭 처음으로(⌂)** — 상단 홈 아이콘을 누르거나, 이미 선택된 하단 탭을 한 번 더 누르면 그 탭의 첫 화면으로 바로 돌아갑니다. 이때 히스토리를 비워 두므로 "뒤로"를 눌러 읽던 곳으로 끌려가지 않습니다.
   - (v1.1) 이전에는 삼체 데일리에서 블로그(`agent_builder_public`)로 이동한 뒤 앱 안에서 돌아갈 방법이 눈에 띄지 않았습니다 ([이슈 #29](https://github.com/Daegu-Agent-Crew/agent_builder_public/issues/29)).
 - **피드백 · 지시** — 우하단 버튼으로 시트를 열면 현재 탭의 저장소와 보고 있는 페이지 제목·URL이 자동으로 채워집니다.
   - **GitHub 이슈로 등록** — 설정에 Personal Access Token이 저장되어 있으면 `POST /repos/Daegu-Agent-Crew/{repo}/issues` 로 바로 등록하고 이슈 번호와 링크를 보여 줍니다. 토큰이 없으면 GitHub 이슈 작성 화면을 브라우저로 엽니다.
   - **공개 게시판 열기** — https://daegu-agent-crew.github.io/public-board/ 를 열어 익명으로도 남길 수 있습니다.
+
+## v1.2에서 고친 것 — "요구사항 관리 갔다가 못 돌아옴"
+
+논문 데크 탭(`creative-loop-engineering2`)은 지금 **해시 라우팅 SPA**(`#/requests`, `#/tasks/…`)입니다.
+문서는 하나뿐이고 화면 전환은 전부 `#` 뒤에서 일어납니다.
+
+- **홈 비교가 프래그먼트를 무시했습니다.** v1.1의 `isSamePage()`는 스킴·호스트·경로만 비교해서,
+  `…/creative-loop-engineering2/#/requests`에 있을 때도 "이미 첫 화면"으로 판단해 `reload()`만 했습니다.
+  그래서 ⌂ 홈과 하단 탭 재선택이 **아무 일도 하지 않았습니다**(화면은 요구사항 관리에 그대로).
+  → 이제 프래그먼트까지 비교하고, 홈으로 갈 때 홈 URL을 실제로 로드한 뒤 히스토리를 비웁니다.
+- **뒤로가기 아이콘이 조건부였습니다.** `onPageStarted`/`onPageFinished`는 해시 이동에서 오지 않으므로
+  아이콘 표시가 흔들렸습니다. → `←`를 **항상** 보이게 하고, 히스토리가 없으면 첫 화면으로 나갑니다.
+- **막힌 뒤로가기 감지.** 뒤로가기를 눌렀는데 0.8초 뒤에도 URL이 그대로면(해시 히스토리에 갇힘)
+  히스토리를 버리고 탭 첫 화면으로 탈출하고 안내를 띄웁니다.
+- **렌더 프로세스가 죽은 화면에서 탈출.** WebGL 게임 탭처럼 무거운 페이지에서 렌더러가 죽으면
+  WebView가 흰 화면에 갇힙니다. `onRenderProcessGone`에서 그 탭의 WebView를 새로 만듭니다.
+- **새 창 링크·전체 화면.** `target="_blank"`는 같은 WebView에서(뒤로가기 유지), HTML5 전체 화면 요청은
+  앱 화면 위에 띄우고 뒤로가기로 닫습니다.
+
+## 게임 탭 (v1.2)
+
+`game-studio-infra` GitHub Pages의 **아케이드 허브**로 들어갑니다 — 라인바운드 2D/3D, 서킷 넉아웃, 템플릿 게임.
+
+- Three.js/WebGL을 위해 하드웨어 가속(`android:hardwareAccelerated="true"`), `domStorageEnabled`,
+  `mediaPlaybackRequiresUserGesture=false` 유지.
+- 게임 탭에서만 확대·축소 UI와 당겨서 새로고침을 꺼서 캔버스 드래그·탭을 가로채지 않게 했습니다.
+- HTML5 전체 화면 요청은 앱 위에 표시하고, 뒤로가기로 닫힙니다.
 
 ## APK 받기
 
@@ -37,7 +65,8 @@ Crew Comic · AI News · Paper Deck **통합 리더 + 피드백 앱** — Daegu-
 - 직접 내려받기: https://github.com/Daegu-Agent-Crew/yuja-daeguru-app/releases/download/latest-debug/app-debug.apk
 
 현재 `latest-debug` Release의 APK는 JDK 17 + Android SDK 34 + Gradle 8.7로 로컬 빌드한 것입니다
-(`./gradlew assembleDebug` → BUILD SUCCESSFUL).
+(`./gradlew assembleDebug` → BUILD SUCCESSFUL). v1.0·v1.1과 **같은 디버그 서명 키**라서 덮어 설치됩니다
+(인증서 SHA-256 `11eb9c6cfbcf2188ea3c6ec060639cb0bed8e15f0c6523fcaa004952410323a9`).
 
 자동 빌드는 `.github/workflows/build-apk.yml`이 리포에 추가되면 켜집니다. 워크플로 파일은
 GitHub 연결 토큰에 `workflows` 권한이 없어 자동 푸시하지 못했고, 원본은 `ci/build-apk.yml`에도
@@ -65,8 +94,8 @@ GitHub 연결 토큰에 `workflows` 권한이 없어 자동 푸시하지 못했�
 
 ```
 app/src/main/java/com/daeguru/reader/
-  MainActivity.kt        탭·웹뷰·피드백 시트·설정 다이얼로그
+  MainActivity.kt        탭·웹뷰·뒤로/홈 처리·피드백 시트·설정 다이얼로그
   Tabs.kt                탭 정의(제목·URL·저장소)
   GitHubIssues.kt        이슈 생성 API 호출(HttpURLConnection) 및 이슈 작성 URL
-.github/workflows/build-apk.yml   APK 빌드 + latest-debug Release
+ci/build-apk.yml         APK 빌드 + latest-debug Release (워크플로 권한 후 .github/workflows/로 이동)
 ```

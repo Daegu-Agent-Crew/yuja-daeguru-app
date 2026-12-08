@@ -1,7 +1,7 @@
 package com.daeguru.reader
 
 /**
- * 대구루 리더가 읽는 4개 탭. 각 탭은 Daegu-Agent-Crew의 GitHub Pages 사이트 하나와 대응한다.
+ * 대구루 리더가 읽는 5개 탭. 각 탭은 Daegu-Agent-Crew의 GitHub Pages 사이트 하나와 대응한다.
  */
 data class ReaderTab(
     val id: String,
@@ -39,5 +39,13 @@ val TABS: List<ReaderTab> = listOf(
         url = "https://daegu-agent-crew.github.io/creative-loop-engineering2/",
         repo = "creative-loop-engineering2",
         menuId = R.id.nav_paper
+    ),
+    ReaderTab(
+        id = "game",
+        title = "게임",
+        // 게임 스튜디오 인프라의 아케이드 허브(라인바운드 3D·2D·서킷 넉아웃 …)로 들어간다.
+        url = "https://daegu-agent-crew.github.io/game-studio-infra/",
+        repo = "game-studio-infra",
+        menuId = R.id.nav_game
     )
 )
