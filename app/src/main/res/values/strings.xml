@@ -9,6 +9,7 @@
     <string name="tab_game">게임</string>
 
     <string name="feedback">피드백</string>
+    <string name="feedback_drag_hint">끌어서 옮길 수 있음</string>
     <string name="action_back">뒤로</string>
     <string name="action_back_list">목록으로</string>
     <string name="action_back_home">뒤로 · 갈 곳이 없으면 탭 처음으로</string>

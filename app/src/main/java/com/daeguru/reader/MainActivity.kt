@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -44,6 +45,11 @@ import java.util.concurrent.Executors
  * 탭마다 WebView를 하나씩 미리 만들어 두고 보이기/숨기기만 하므로
  * 탭을 오가도 읽던 위치(스크롤·히스토리)가 유지된다.
  *
+ * v1.4 변경 — 화면을 가리던 피드백 버튼을 끌어 옮길 수 있게 했다([FabDragger]):
+ *  - slop 기준으로 탭과 드래그를 나눠, 끌고 난 뒤에는 피드백 시트가 열리지 않는다.
+ *  - 버튼은 콘텐츠 영역(상단 바 아래 ~ 하단 탭 바 위) 안에서만 움직이고,
+ *    옮긴 자리는 비율로 저장해 탭 전환·화면 회전·앱 재시작 뒤에도 그대로 남는다.
+ *
  * v1.3 변경 — 목적지 6개로 확장하고 “논문 데크”와 “요구사항 관리”를 분리:
  *  - `BottomNavigationView`는 항목이 5개를 넘으면 예외를 던지므로, 데이터로 만드는
  *    6칸 하단 탭 바([BottomTabBar])로 교체했다. 아이콘 + 짧은 라벨 + 선택 알약, 재탭하면 첫 화면.
@@ -66,6 +72,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var toolbar: MaterialToolbar
     private lateinit var bottomTabs: BottomTabBar
     private lateinit var fab: FloatingActionButton
+    private lateinit var fabDragger: FabDragger
 
     private val pages = ArrayList<Page>()
     private var current = 0
@@ -161,7 +168,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         fab.setOnClickListener { showFeedbackSheet() }
-        fab.contentDescription = getString(R.string.feedback) + " · " + TABS[current].title
+        fab.contentDescription = feedbackDescription(TABS[current].title)
+        // 버튼을 끌어 옮길 수 있게 한다. 끌기와 탭은 slop으로 구분한다([FabDragger]).
+        fabDragger = FabDragger(fab, prefs, ViewConfiguration.get(this).scaledTouchSlop)
+        fabDragger.install()
 
         onBackPressedDispatcher.addCallback(this, backCallback)
 
@@ -362,7 +372,7 @@ class MainActivity : AppCompatActivity() {
         toolbar.title = tab.title
         toolbar.subtitle = tab.subtitle
         bottomTabs.select(index)
-        fab.contentDescription = getString(R.string.feedback) + " · " + tab.title
+        fab.contentDescription = feedbackDescription(tab.title)
         updateNavState()
     }
 
@@ -721,6 +731,10 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------------------------------------------------------- 도우미
 
+    /** 피드백 버튼 설명 — 지금 탭과, 버튼을 끌어 옮길 수 있다는 것까지 읽어 준다. */
+    private fun feedbackDescription(tabTitle: String): String =
+        getString(R.string.feedback) + " · " + tabTitle + " · " + getString(R.string.feedback_drag_hint)
+
     private fun openExternal(uri: Uri) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, uri))
@@ -749,7 +763,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val PREFS_NAME = "daeguru_reader"
         private const val KEY_TOKEN = "github_token"
-        private const val FALLBACK_VERSION = "1.3"
+        private const val FALLBACK_VERSION = "1.4"
         private const val ABOUT_BLANK = "about:blank"
 
         /** 게임 탭 id — 이 탭만 확대/새로고침 제스처를 끄고 WebGL 화면에 맞춘다. */

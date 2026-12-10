@@ -8,7 +8,7 @@ Crew Comic · AI News · Paper Deck · Requests · **Game** 통합 리더 + 피�
 - 패키지: `com.daeguru.reader`
 - 최소 지원: Android 8.0 (API 26) / 대상: API 34
 - 기술: Kotlin + Material 3 + WebView (외부 네트워크 라이브러리 없음)
-- 최신 버전: **1.3** (versionCode 4) — 논문 데크와 요구사항 관리를 다른 목적지로 분리, 하단 탭 6개
+- 최신 버전: **1.4** (versionCode 5) — 피드백 버튼을 끌어 옮기기(위치 기억), 논문 데크·요구사항 분리, 하단 탭 6개
 
 ## 탭 (6개)
 
@@ -29,9 +29,24 @@ Crew Comic · AI News · Paper Deck · Requests · **Game** 통합 리더 + 피�
 - **뒤로 가기(`←`)** — 항상 상단 왼쪽에 보입니다. 웹뷰 히스토리가 있으면 이전 화면으로, 없으면 그 탭의 첫 화면으로 나갑니다. 하드웨어·제스처 뒤로가기도 히스토리 → 탭 첫 화면 순서로 동작하고, 탭 첫 화면에서는 앱을 닫습니다.
 - **탭 처음으로(⌂)** — 상단 홈 아이콘을 누르거나, 이미 선택된 하단 탭을 한 번 더 누르면 그 탭의 첫 화면으로 바로 돌아갑니다. 이때 히스토리를 비워 두므로 "뒤로"를 눌러 읽던 곳으로 끌려가지 않습니다.
   - (v1.1) 이전에는 삼체 데일리에서 블로그(`agent_builder_public`)로 이동한 뒤 앱 안에서 돌아갈 방법이 눈에 띄지 않았습니다 ([이슈 #29](https://github.com/Daegu-Agent-Crew/agent_builder_public/issues/29)).
-- **피드백 · 지시** — 우하단 버튼으로 시트를 열면 현재 탭의 저장소와 보고 있는 페이지 제목·URL이 자동으로 채워집니다.
+- **피드백 · 지시** — 우하단 버튼을 누르면 시트가 열리고, 현재 탭의 저장소와 보고 있는 페이지 제목·URL이 자동으로 채워집니다.
+  - **(v1.4) 버튼을 끌어 옮길 수 있습니다** — 화면을 가릴 때 버튼을 잡고 원하는 자리로 끌면 됩니다. 옮긴 자리는 탭을 오가거나 화면을 돌리거나 앱을 다시 켜도 그대로 남습니다(상단 바 아래 ~ 하단 탭 바 위 안에서만 움직입니다).
   - **GitHub 이슈로 등록** — 설정에 Personal Access Token이 저장되어 있으면 `POST /repos/Daegu-Agent-Crew/{repo}/issues` 로 바로 등록하고 이슈 번호와 링크를 보여 줍니다. 토큰이 없으면 GitHub 이슈 작성 화면을 브라우저로 엽니다.
   - **공개 게시판 열기** — https://daegu-agent-crew.github.io/public-board/ 를 열어 익명으로도 남길 수 있습니다.
+
+## v1.4에서 바꾼 것 — 피드백 버튼 끌어 옮기기
+
+버튼이 한 자리에 고정돼 있어 읽는 화면을 가린다는 피드백으로, **끌어서 옮길 수 있게** 했습니다(`FabDragger`).
+
+- **탭과 드래그 구분** — `ViewConfiguration.scaledTouchSlop` 넘게 움직이면 드래그로 봅니다. 끌고 난 뒤 손을 떼면
+  피드백 시트가 엉뚱하게 열리지 않고, slop 안에서 손을 떼면 그대로 탭(시트 열기)입니다.
+  (MOVE 이벤트를 놓친 빠른 끌기도 손을 뗄 때의 이동 거리로 판정합니다.)
+- **콘텐츠 영역 안으로 제한** — 버튼은 레이아웃이 놓아 준 기본 위치에서 `translation`으로만 움직이므로
+  상단 앱바·하단 탭 바를 가리거나 화면 밖으로 사라지지 않습니다(사방 20dp 여백 유지).
+- **위치 기억** — 옮긴 거리를 "옮길 수 있는 거리 대비 비율"로 `SharedPreferences`(`daeguru_reader` /
+  `fab_position_x`·`fab_position_y`)에 저장합니다. 화면 크기가 달라져도 같은 비율 자리를 지키고,
+  저장된 값이 없을 때만 기본(오른쪽 아래)에 그대로 둡니다.
+- **끌 때 표시** — 끌기 시작하면 살짝 커지고(1.08배) 투명해지며(0.85), 놓으면 되돌아옵니다.
 
 ## v1.3에서 바꾼 것 — 논문 데크 / 요구사항 관리 분리
 
@@ -100,8 +115,8 @@ GitHub 연결 토큰에 `workflows` 권한이 없어 자동 푸시하지 못했�
 ## 로컬 빌드
 
 ```bash
-./gradlew assembleDebug
-# app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest    # 드래그 위치 계산 단위 테스트(FabDragTest)
 ```
 
 요구 사항: JDK 17, Android SDK 34 (compileSdk 34). SDK 경로는 `local.properties`의 `sdk.dir` 또는 `ANDROID_HOME`으로 지정합니다.
@@ -111,6 +126,8 @@ GitHub 연결 토큰에 `workflows` 권한이 없어 자동 푸시하지 못했�
 ```
 app/src/main/java/com/daeguru/reader/
   MainActivity.kt        탭·웹뷰·뒤로/홈 처리·피드백 시트·설정 다이얼로그
+  FabDragger.kt          피드백 버튼 끌어 옮기기(탭/드래그 판별, 경계 제한, 위치 저장·복원)
+  FabDrag.kt             드래그 위치 계산(순수 함수 — 단위 테스트 대상)
   Tabs.kt                탭 정의(제목·URL·저장소)
   GitHubIssues.kt        이슈 생성 API 호출(HttpURLConnection) 및 이슈 작성 URL
 ci/build-apk.yml         APK 빌드 + latest-debug Release (워크플로 권한 후 .github/workflows/로 이동)

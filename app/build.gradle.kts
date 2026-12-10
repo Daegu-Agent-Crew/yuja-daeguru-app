@@ -11,8 +11,8 @@ android {
         applicationId = "com.daeguru.reader"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
     }
 
     buildTypes {
@@ -40,4 +40,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("com.google.android.material:material:1.11.0")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
+
+    // 드래그 위치 계산(FabDrag)을 프레임워크 없이 검증하는 단위 테스트.
+    testImplementation("junit:junit:4.13.2")
 }
