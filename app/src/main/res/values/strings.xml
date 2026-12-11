@@ -7,6 +7,20 @@
     <string name="tab_paper">논문 데크</string>
     <string name="tab_requests">요구사항 관리</string>
     <string name="tab_game">게임</string>
+    <string name="tab_hub">허브</string>
+
+    <string name="hub_intro">크루의 새 화면은 여기서 엽니다. 카드를 누르면 앱 안에서 열리고, 게임은 상단·하단 바가 사라지는 몰입 모드로 시작합니다.</string>
+    <string name="hub_section_featured">게임 디자인 참고자료</string>
+    <string name="hub_section_sites">크루 사이트</string>
+    <string name="hub_section_games">게임 바로 실행</string>
+    <string name="hub_games_note">게임 화면에서는 상단 바·하단 탭이 자동으로 숨겨집니다. 오른쪽 위 복귀 버튼이나 뒤로가기로 빠져나옵니다.</string>
+    <string name="hub_section_tabs">기본 리더 탭</string>
+
+    <string name="exit_immersive">✕ 복귀</string>
+    <string name="immersive_hint">몰입 모드 · 복귀 버튼이나 뒤로가기로 나갑니다</string>
+    <string name="immersive_exited">몰입 모드를 나왔습니다</string>
+    <string name="action_back_hub">허브로</string>
+    <string name="hub_opened">%1$s 열었습니다</string>
 
     <string name="feedback">피드백</string>
     <string name="feedback_drag_hint">끌어서 옮길 수 있음</string>
@@ -23,6 +37,8 @@
     <string name="sheet_issue">GitHub 이슈로 등록</string>
     <string name="sheet_board">공개 게시판 열기</string>
     <string name="sheet_hint">토큰이 없으면 GitHub 이슈 작성 화면이 브라우저에 열립니다.\n토큰은 앱 설정에서 등록할 수 있습니다.</string>
+    <string name="sheet_repo_auto">URL 자동 감지</string>
+    <string name="sheet_repo_tab">탭 기본값</string>
 
     <string name="settings_title">설정 · GitHub 토큰</string>
     <string name="settings_token_hint">GitHub Personal Access Token</string>

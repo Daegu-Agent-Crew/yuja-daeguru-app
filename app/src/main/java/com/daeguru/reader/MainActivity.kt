@@ -29,6 +29,9 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.graphics.drawable.DrawableCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -40,10 +43,21 @@ import com.google.android.material.snackbar.Snackbar
 import java.util.concurrent.Executors
 
 /**
- * 대구루 리더 — 크루 만화 · AI 뉴스 · 논문 데크 · 요구사항 · 게임 통합 리더.
+ * 대구루 리더 — 크루 만화 · AI 뉴스 · 논문 데크 · 요구사항 · 허브 런처.
  *
  * 탭마다 WebView를 하나씩 미리 만들어 두고 보이기/숨기기만 하므로
  * 탭을 오가도 읽던 위치(스크롤·히스토리)가 유지된다.
+ *
+ * v1.5 변경 — 하단 탭 6칸의 한계를 허브 런처로 풀고, 게임은 풀스크린으로 연다:
+ *  - **허브(더보기) 탭** — 6번째 탭이 카드 목록([HubLauncherView])이 된다. 게임 참고자료·학습만화
+ *    (game-studio-infra/references), 게임 스튜디오 포털, Meta Muse, 대구루 만화, 논문 만화,
+ *    폴리마켓 랩, CLE2 3D 프리비즈 카드와 게임 6종 바로 실행, 기본 탭 칩을 담았다.
+ *    카드를 누르면 그 URL이 허브 탭의 WebView에 열리고, 뒤로가기·←로 카드 목록에 돌아온다.
+ *  - **몰입(풀스크린) 모드** — 게임 URL([GameMode])로 들어가면 상단 바·하단 탭·피드백 버튼·상태 바를
+ *    숨겨 9:16 세로 화면을 그대로 게임에 준다. 오른쪽 위 반투명 `✕ 복귀` 버튼이나 시스템 뒤로가기로
+ *    빠져나오고, 같은 게임 화면에서는 다시 켜지지 않는다(다른 게임으로 가면 다시 켜진다).
+ *  - **URL 자동 저장소 감지** — 피드백 시트가 지금 URL에서 저장소를 알아낸다([RepoResolver]).
+ *    허브에서 폴리마켓 랩을 보다가 눌러도 `polymarket-lab`으로 이슈가 간다.
  *
  * v1.4 변경 — 화면을 가리던 피드백 버튼을 끌어 옮길 수 있게 했다([FabDragger]):
  *  - slop 기준으로 탭과 드래그를 나눠, 끌고 난 뒤에는 피드백 시트가 열리지 않는다.
@@ -68,10 +82,12 @@ import java.util.concurrent.Executors
  */
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var appBar: View
     private lateinit var container: FrameLayout
     private lateinit var toolbar: MaterialToolbar
     private lateinit var bottomTabs: BottomTabBar
     private lateinit var fab: FloatingActionButton
+    private lateinit var exitButton: MaterialButton
     private lateinit var fabDragger: FabDragger
 
     private val pages = ArrayList<Page>()
@@ -85,24 +101,50 @@ class MainActivity : AppCompatActivity() {
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
 
+    /** 지금 몰입(풀스크린) 모드인지 — 상단 바·하단 탭·피드백 버튼·상태 바가 숨겨진 상태. */
+    private var immersive = false
+
+    /** 사용자가 복귀 버튼이나 뒤로가기로 몰입 모드를 닫은 게임 id.
+     *  같은 게임 화면에서는 페이지 이벤트가 와도 다시 켜지 않고, 다른 화면으로 가면 지워진다. */
+    private var immersiveOptOutId: String? = null
+
+    /** 지금(또는 마지막으로) 몰입 모드로 연 게임 id — 복귀 버튼이 이것을 기억한다. */
+    private var immersiveGameId: String? = null
+
+    /** 허브 탭에서 지금 열어 둔 카드(카드 목록으로 돌아갈 때 제목을 되돌리기 위해). */
+    private var hubCard: HubCard? = null
+
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
 
-    /** 시스템 뒤로가기 — 히스토리 → 탭 첫 화면 → 앱 종료 순서. */
+    /** 시스템 뒤로가기 — 몰입 모드 → 히스토리 → 탭 첫 화면 → 앱 종료 순서. */
     private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
             if (customView != null) {
                 hideCustomView()
                 return
             }
-            if (goBackWithWatchdog()) return
+            // 게임 몰입 모드에서는 뒤로가기가 먼저 풀스크린을 벗어난다.
+            if (immersive) {
+                exitImmersive()
+                return
+            }
             val page = pages.getOrNull(current)
+            if (page != null && page.hub != null) {
+                // 허브 카드 목록이 보이는 중이면 앱을 닫고, 카드 화면이면 히스토리 → 카드 목록 순서.
+                if (page.web.visibility != View.VISIBLE) {
+                    finishFromBack()
+                    return
+                }
+                if (goBackWithWatchdog()) return
+                showHubHome()
+                return
+            }
+            if (goBackWithWatchdog()) return
             if (page != null && !isAtHome(webUrl(page.web), page.tab.url)) {
                 goHome()
                 return
             }
-            // 탭 첫 화면에서는 앱을 닫는다(안드로이드 기본 동작).
-            isEnabled = false
-            onBackPressedDispatcher.onBackPressed()
+            finishFromBack()
         }
     }
 
@@ -115,16 +157,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private class Page(val tab: ReaderTab, val refresh: SwipeRefreshLayout, var web: WebView)
+    private class Page(
+        val tab: ReaderTab,
+        val refresh: SwipeRefreshLayout,
+        val stage: FrameLayout,
+        var web: WebView,
+        /** 허브 탭일 때 카드 목록(아니면 null). */
+        val hub: HubLauncherView? = null
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        appBar = findViewById(R.id.app_bar)
         container = findViewById(R.id.web_container)
         toolbar = findViewById(R.id.toolbar)
         bottomTabs = findViewById(R.id.bottom_tabs)
         fab = findViewById(R.id.fab_feedback)
+        exitButton = findViewById(R.id.btn_exit_immersive)
 
         TABS.forEach { tab -> pages.add(createPage(tab)) }
 
@@ -156,7 +207,9 @@ class MainActivity : AppCompatActivity() {
                     true
                 }
                 R.id.action_refresh -> {
-                    pages[current].web.reload()
+                    val page = pages[current]
+                    // 허브 카드 목록이 보이는 중에는 새로고침할 웹페이지가 없다.
+                    if (page.web.visibility == View.VISIBLE) page.web.reload()
                     true
                 }
                 R.id.action_settings -> {
@@ -172,6 +225,9 @@ class MainActivity : AppCompatActivity() {
         // 버튼을 끌어 옮길 수 있게 한다. 끌기와 탭은 slop으로 구분한다([FabDragger]).
         fabDragger = FabDragger(fab, prefs, ViewConfiguration.get(this).scaledTouchSlop)
         fabDragger.install()
+
+        // 몰입 모드 복귀 — 같은 게임 화면에서 다시 켜지 않도록 opt-out을 남긴다.
+        exitButton.setOnClickListener { exitImmersive() }
 
         onBackPressedDispatcher.addCallback(this, backCallback)
 
@@ -199,43 +255,73 @@ class MainActivity : AppCompatActivity() {
     // ---------------------------------------------------------------- 탭 / 리더
 
     private fun createPage(tab: ReaderTab): Page {
-        val web = buildWebView(tab)
-        val isGame = tab.id == ID_GAME
         val refresh = SwipeRefreshLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            addView(
-                web,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-            )
             setColorSchemeColors(getColorCompat(R.color.brand_primary))
-            setOnRefreshListener { web.reload() }
-            setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 || web.canScrollVertically(-1) }
-            // 게임 화면에서는 아래로 끄는 제스처가 새로고침에 먹히지 않게 끈다.
-            isEnabled = !isGame
         }
+        val stage = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        val hub = if (tab.isHub) {
+            HubLauncherView(this).apply {
+                id = R.id.hub_launcher
+                isEnabled = true
+            }
+        } else {
+            null
+        }
+        hub?.let { stage.addView(it, matchParent()) }
+
+        val web = buildWebView(tab, tab.url.takeIf { it.isNotBlank() })
+        if (hub != null) web.visibility = View.GONE
+        stage.addView(web, matchParent())
+
+        refresh.addView(stage, matchParent())
         container.addView(refresh)
-        return Page(tab, refresh, web)
+
+        val page = Page(tab, refresh, stage, web, hub)
+        refresh.setOnRefreshListener { page.web.reload() }
+        refresh.setOnChildScrollUpCallback { _, _ ->
+            page.web.scrollY > 0 || page.web.canScrollVertically(-1)
+        }
+        // 게임 화면에서는 아래로 끄는 제스처가 새로고침에 먹히지 않게 끈다(허브 카드 목록도 아님).
+        refresh.isEnabled = hub == null && !GameMode.isGame(tab.url)
+
+        hub?.listener = object : HubLauncherView.Listener {
+            override fun onCardSelected(card: HubCard) {
+                openHubCard(card)
+            }
+
+            override fun onGameSelected(card: HubCard) {
+                openHubCard(card)
+            }
+
+            override fun onTabSelected(tabId: String) {
+                val index = TABS.indexOfFirst { it.id == tabId }
+                if (index >= 0) selectTab(index)
+            }
+        }
+        return page
     }
+
+    private fun matchParent() = FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT,
+        FrameLayout.LayoutParams.MATCH_PARENT
+    )
 
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
-    private fun buildWebView(tab: ReaderTab): WebView {
-        val isGame = tab.id == ID_GAME
+    private fun buildWebView(tab: ReaderTab, startUrl: String?): WebView {
+        val isGame = GameMode.isGame(startUrl ?: tab.url)
         val web = WebView(this)
-        web.layoutParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        )
-        web.setBackgroundColor(
-            if (isGame) Color.parseColor("#101018")
-            else if (isNightMode()) Color.parseColor("#121212") else Color.WHITE
-        )
+        web.layoutParams = matchParent()
+        web.setBackgroundColor(pageBackground(isGame))
         web.isVerticalScrollBarEnabled = !isGame
         web.isHorizontalScrollBarEnabled = false
         web.overScrollMode = if (isGame) View.OVER_SCROLL_NEVER else View.OVER_SCROLL_IF_CONTENT_SCROLLS
@@ -337,33 +423,32 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
         }
-        web.loadUrl(tab.url)
+        if (startUrl != null) web.loadUrl(startUrl)
         return web
     }
 
     /** 렌더 프로세스가 죽은 탭의 WebView를 새로 만든다. */
     private fun rebuildPage(page: Page) {
         val old = page.web
+        val lastUrl = webUrl(old)
+        val wasVisible = old.visibility == View.VISIBLE
         try {
-            page.refresh.removeView(old)
+            page.stage.removeView(old)
             old.stopLoading()
             old.destroy()
         } catch (e: Exception) {
             // 이미 정리된 경우는 무시한다.
         }
-        val fresh = buildWebView(page.tab)
-        page.refresh.addView(
-            fresh,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
+        // 허브 탭은 보던 카드 화면을 그대로 되살린다.
+        val fresh = buildWebView(page.tab, if (page.hub != null && wasVisible) lastUrl else null)
+        if (page.hub != null) fresh.visibility = if (wasVisible) View.VISIBLE else View.GONE
+        page.stage.addView(fresh, matchParent())
         page.web = fresh
         updateNavState()
     }
 
     private fun selectTab(index: Int) {
+        if (index !in TABS.indices) return
         current = index
         pages.forEachIndexed { i, page ->
             page.refresh.visibility = if (i == index) View.VISIBLE else View.GONE
@@ -371,8 +456,56 @@ class MainActivity : AppCompatActivity() {
         val tab = TABS[index]
         toolbar.title = tab.title
         toolbar.subtitle = tab.subtitle
+        // 허브 탭으로 돌아왔을 때 카드 화면이 열려 있으면 그 카드 제목을 유지한다.
+        val page = pages[index]
+        val shownCard = hubCard
+        if (tab.isHub && shownCard != null && page.web.visibility == View.VISIBLE) {
+            toolbar.title = shownCard.title
+            toolbar.subtitle = "${shownCard.emoji} ${shownCard.repo}"
+        }
         bottomTabs.select(index)
         fab.contentDescription = feedbackDescription(tab.title)
+        // 탭을 옮기면 몰입 모드 선택은 초기화한다(같은 게임 탭으로 돌아오면 다시 몰입).
+        immersiveOptOutId = null
+        syncImmersive()
+        updateNavState()
+    }
+
+    // ---------------------------------------------------------------- 허브
+
+    /** 허브 카드 목록으로 돌아간다(허브 탭의 "첫 화면"). */
+    private fun showHubHome() {
+        val page = pages.getOrNull(current) ?: return
+        val hub = page.hub ?: return
+        hubCard = null
+        hub.visibility = View.VISIBLE
+        page.web.visibility = View.GONE
+        toolbar.title = page.tab.title
+        toolbar.subtitle = page.tab.subtitle
+        immersiveOptOutId = null
+        setImmersiveChrome(false)
+        updateNavState()
+    }
+
+    /** 허브 카드를 연다 — 그 URL을 허브 탭의 WebView에 띄우고, 게임이면 몰입 모드로 들어간다. */
+    private fun openHubCard(card: HubCard) {
+        val page = pages.getOrNull(current) ?: return
+        val hub = page.hub ?: return
+        hubCard = card
+        hub.visibility = View.GONE
+        page.web.visibility = View.VISIBLE
+
+        toolbar.title = card.title
+        toolbar.subtitle = "${card.emoji} ${card.repo}"
+        immersiveOptOutId = null
+
+        // 카드 하나하나가 시작점이 되게 히스토리를 비운다 → ← 는 카드 목록으로 나간다.
+        pendingHistoryClear = page.web
+        page.web.loadUrl(card.url)
+
+        Snackbar.make(container, getString(R.string.hub_opened, card.title), Snackbar.LENGTH_SHORT).show()
+        // 콜백을 기다리지 않고 바로 몰입 여부를 반영한다(게임이면 즉시 풀스크린).
+        applyImmersiveForUrl(card.url)
         updateNavState()
     }
 
@@ -385,11 +518,22 @@ class MainActivity : AppCompatActivity() {
      * 단, 논문 덱처럼 상세 화면 안에서 슬라이드를 넘기는 사이트는 상세 경로에 있는 동안
      * 앱의 ← 가 곧장 목록([ReaderTab.detailPathPrefix]의 탭 첫 화면)으로 나간다. 슬라이드 이동은
      * 그 사이트 자체의 ←/→ 버튼이 맡는다(그래서 슬라이드 11장에서 목록으로 나가려고 11번 누를 필요가 없다).
+     *
+     * 허브 탭에서는 히스토리가 없을 때 카드 목록으로 나간다.
      */
     private fun navigateBackOrHome() {
+        if (immersive) {
+            exitImmersive()
+            return
+        }
         val page = pages.getOrNull(current)
         val tab = page?.tab
         val url = page?.let { webUrl(it.web) }
+        if (page != null && page.hub != null) {
+            if (page.web.visibility != View.VISIBLE) return
+            if (!goBackWithWatchdog()) showHubHome()
+            return
+        }
         if (tab != null && url != null && isInsideDetail(url, tab)) {
             goHome()
             return
@@ -446,9 +590,14 @@ class MainActivity : AppCompatActivity() {
      *
      * 첫 화면 비교에 프래그먼트(#/...)까지 넣었으므로, 해시 라우팅 SPA에서도 홈이 실제로 동작한다.
      * 홈으로 간 뒤에는 히스토리를 비워 "뒤로"가 보던 화면으로 끌려가지 않게 한다.
+     * 허브 탭의 첫 화면은 카드 목록이다.
      */
     private fun goHome() {
         val page = pages.getOrNull(current) ?: return
+        if (page.hub != null) {
+            showHubHome()
+            return
+        }
         val web = page.web
         val home = page.tab.url
 
@@ -486,7 +635,7 @@ class MainActivity : AppCompatActivity() {
      * v1.1은 경로만 비교해서 `#/requests` 같은 해시 라우팅 화면도 "첫 화면"으로 착각했다(그래서 홈이 안 먹혔다).
      */
     private fun isAtHome(url: String?, home: String): Boolean {
-        if (url.isNullOrBlank()) return false
+        if (url.isNullOrBlank() || home.isBlank()) return false
         if (url == home) return true
         val a = Uri.parse(url)
         val b = Uri.parse(home)
@@ -504,8 +653,8 @@ class MainActivity : AppCompatActivity() {
         false
     }
 
-    private fun webUrl(web: WebView): String? = try {
-        web.url
+    private fun webUrl(web: WebView?): String? = try {
+        web?.url
     } catch (e: Exception) {
         null
     }
@@ -513,17 +662,107 @@ class MainActivity : AppCompatActivity() {
     /** 상단 뒤로가기 버튼 설명을 현재 탭의 웹뷰 히스토리에 맞춘다. */
     private fun refreshNavState(web: WebView) {
         if (pages.getOrNull(current)?.web !== web) return
+        syncImmersive()
         updateNavState()
     }
 
     private fun updateNavState() {
         val page = pages.getOrNull(current) ?: return
         val web = page.web
+        // 허브 카드 목록이 보이는 중에는 ← 가 목록으로 돌아가는 것이 아니라 앱을 닫는다.
+        if (page.hub != null && web.visibility != View.VISIBLE) {
+            toolbar.navigationContentDescription = getString(R.string.action_back_hub)
+            return
+        }
         val url = webUrl(web)
         toolbar.navigationContentDescription = when {
             url != null && isInsideDetail(url, page.tab) -> getString(R.string.action_back_list)
             canGoBack(web) -> getString(R.string.action_back)
+            page.hub != null -> getString(R.string.action_back_hub)
             else -> getString(R.string.action_back_home)
+        }
+    }
+
+    // ---------------------------------------------------------------- 몰입(풀스크린) 모드
+
+    /** 화면 이벤트가 올 때마다 지금 URL에 맞춰 몰입 모드를 켜고 끈다. */
+    private fun syncImmersive() {
+        val page = pages.getOrNull(current) ?: return
+        if (page.web.visibility != View.VISIBLE) {
+            setImmersiveChrome(false)
+            return
+        }
+        applyImmersiveForUrl(webUrl(page.web))
+    }
+
+    /**
+     * 이 URL로 몰입 모드에 들어가야 하는지 반영한다.
+     * 사용자가 같은 게임에서 복귀 버튼을 눌렀다면([immersiveOptOutId]) 다시 켜지 않는다.
+     */
+    internal fun applyImmersiveForUrl(url: String?) {
+        val gameId = GameMode.gameId(url)
+        if (gameId == null) {
+            immersiveOptOutId = null
+            immersiveGameId = null
+        }
+        val enter = gameId != null && gameId != immersiveOptOutId
+        if (enter) immersiveGameId = gameId
+        setImmersiveChrome(enter)
+    }
+
+    /** 복귀 버튼 — 같은 게임 화면에서는 다시 몰입하지 않도록 기억하고 바로 나온다. */
+    private fun exitImmersive() {
+        immersiveOptOutId = immersiveGameId
+        setImmersiveChrome(false)
+        Snackbar.make(container, R.string.immersive_exited, Snackbar.LENGTH_SHORT).show()
+    }
+
+    private fun setImmersiveChrome(on: Boolean) {
+        if (immersive == on) return
+        immersive = on
+        appBar.visibility = if (on) View.GONE else View.VISIBLE
+        bottomTabs.visibility = if (on) View.GONE else View.VISIBLE
+        fab.visibility = if (on) View.GONE else View.VISIBLE
+        exitButton.visibility = if (on) View.VISIBLE else View.GONE
+        pages.getOrNull(current)?.web?.let { web ->
+            applyGameWebSettings(web, on)
+        }
+        hideStatusBar(on)
+        if (on) {
+            Snackbar.make(container, R.string.immersive_hint, Snackbar.LENGTH_SHORT).show()
+        }
+    }
+
+    /** 게임 화면에서는 확대·축소 UI를 끄고(캔버스 제스처 보존), 나올 때 원래대로 돌린다. */
+    @Suppress("DEPRECATION")
+    private fun applyGameWebSettings(web: WebView, game: Boolean) {
+        web.settings.apply {
+            setSupportZoom(!game)
+            builtInZoomControls = !game
+            displayZoomControls = false
+        }
+        web.setBackgroundColor(pageBackground(game))
+    }
+
+    private fun pageBackground(game: Boolean): Int = when {
+        game -> Color.parseColor("#101018")
+        isNightMode() -> Color.parseColor("#121212")
+        else -> Color.WHITE
+    }
+
+    /** 몰입 모드에서는 상태 바까지 숨긴다. 실패해도 앱 동작에는 영향이 없다. */
+    private fun hideStatusBar(hide: Boolean) {
+        try {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (hide) {
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.statusBars())
+            }
+        } catch (e: Exception) {
+            // 상태 바 제어는 기기·테마에 따라 실패할 수 있다 — 앱 화면은 그대로 둔다.
         }
     }
 
@@ -584,7 +823,21 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------------------------------------------------------- 피드백 시트
 
-    private fun showFeedbackSheet() {
+    /** 지금 URL에서 알아낸 저장소 — 못 찾으면 이 탭의 기본 저장소. */
+    internal fun currentRepo(): String {
+        val page = pages.getOrNull(current) ?: return ""
+        val url = webUrl(page.web)?.takeIf { it.isNotBlank() && it != ABOUT_BLANK }
+            ?: hubCard?.url
+            ?: page.tab.url
+        return RepoResolver.detect(url) ?: page.tab.repo
+    }
+
+    /** 테스트에서 지금 탭의 WebView·연 카드를 들여다보기 위한 통로. */
+    internal fun currentWebView(): WebView? = pages.getOrNull(current)?.web
+
+    internal fun showedHubCard(): HubCard? = hubCard
+
+    internal fun showFeedbackSheet() {
         if (pages.isEmpty()) return
         val page = pages[current]
         val tab = page.tab
@@ -598,12 +851,35 @@ class MainActivity : AppCompatActivity() {
         val btnIssue = view.findViewById<MaterialButton>(R.id.btn_issue)
         val btnBoard = view.findViewById<MaterialButton>(R.id.btn_board)
 
-        val pageUrl = page.web.url ?: tab.url
-        val pageTitle = page.web.title?.takeIf { it.isNotBlank() } ?: tab.title
-        contextView.text = "${tab.title} · ${tab.repo}\n$pageTitle\n$pageUrl"
+        val pageUrl = webUrl(page.web) ?: tab.url.ifBlank { page.tab.subtitle }
+        val pageTitle = page.web.title?.takeIf { it.isNotBlank() && it != pageUrl } ?: ""
+        // 허브에서 연 화면이면 탭 이름("허브")보다 지금 카드 이름이 문맥을 잘 알려 준다.
+        val where = hubCard?.title ?: tab.title
+        // v1.5 — 탭이 아니라 URL로 저장소를 정한다. 허브에서 다른 저장소 화면을 봐도 그 저장소로 간다.
+        val detected = RepoResolver.detect(pageUrl)
+        val repo = detected ?: tab.repo
+        val source = if (detected != null) {
+            getString(R.string.sheet_repo_auto)
+        } else {
+            getString(R.string.sheet_repo_tab)
+        }
+        contextView.text = buildString {
+            append("$where · $repo ($source)")
+            if (pageTitle.isNotEmpty()) append("\n$pageTitle")
+            append("\n$pageUrl")
+        }
 
         btnBoard.setOnClickListener {
             dialog.dismiss()
+            page.hub?.let { hub ->
+                // 허브 카드 목록에서 게시판을 열면 카드 화면이 아니라 게시판이 이 탭의 화면이 된다.
+                hub.visibility = View.GONE
+                page.web.visibility = View.VISIBLE
+                hubCard = null
+                toolbar.title = "공개 게시판"
+                toolbar.subtitle = "Daegu-Agent-Crew / public-board"
+                pendingHistoryClear = page.web
+            }
             page.web.loadUrl(GitHubIssues.PUBLIC_BOARD_URL)
             Snackbar.make(container, "공개 게시판을 열었습니다. 익명으로도 남길 수 있습니다.", Snackbar.LENGTH_SHORT).show()
         }
@@ -614,7 +890,7 @@ class MainActivity : AppCompatActivity() {
                 input.error = getString(R.string.error_need_text)
                 return@setOnClickListener
             }
-            submitFeedback(dialog, tab, text, pageTitle, pageUrl)
+            submitFeedback(dialog, tab, repo, text, pageTitle, pageUrl)
         }
 
         dialog.show()
@@ -623,17 +899,18 @@ class MainActivity : AppCompatActivity() {
     private fun submitFeedback(
         dialog: BottomSheetDialog,
         tab: ReaderTab,
+        repo: String,
         text: String,
         pageTitle: String,
         pageUrl: String
     ) {
         val title = buildIssueTitle(text)
-        val body = buildIssueBody(tab, text, pageTitle, pageUrl)
+        val body = buildIssueBody(tab, repo, text, pageTitle, pageUrl)
         val token = prefs.getString(KEY_TOKEN, null)?.trim().orEmpty()
 
         if (token.isEmpty()) {
             dialog.dismiss()
-            openExternal(Uri.parse(GitHubIssues.newIssueUrl(tab.repo, title, body)))
+            openExternal(Uri.parse(GitHubIssues.newIssueUrl(repo, title, body)))
             Snackbar.make(container, "토큰이 없어 GitHub 이슈 작성 화면을 브라우저로 열었습니다.", Snackbar.LENGTH_LONG)
                 .setAction("토큰 등록") { showSettingsDialog() }
                 .show()
@@ -645,11 +922,11 @@ class MainActivity : AppCompatActivity() {
         pending.show()
 
         io.execute {
-            val result = GitHubIssues.createIssue(token, tab.repo, title, body)
+            val result = GitHubIssues.createIssue(token, repo, title, body)
             runOnUiThread {
                 pending.dismiss()
                 if (result.number != null) {
-                    val message = "#${result.number} 이슈가 등록되었습니다 · ${tab.repo}"
+                    val message = "#${result.number} 이슈가 등록되었습니다 · $repo"
                     val snackbar = Snackbar.make(container, message, Snackbar.LENGTH_LONG)
                     if (result.htmlUrl != null) {
                         snackbar.setAction("열기") { openExternal(Uri.parse(result.htmlUrl)) }
@@ -659,7 +936,7 @@ class MainActivity : AppCompatActivity() {
                     val reason = result.error ?: "알 수 없는 오류"
                     Snackbar.make(container, "이슈 등록 실패: $reason", Snackbar.LENGTH_INDEFINITE)
                         .setAction("브라우저로 등록") {
-                            openExternal(Uri.parse(GitHubIssues.newIssueUrl(tab.repo, title, body)))
+                            openExternal(Uri.parse(GitHubIssues.newIssueUrl(repo, title, body)))
                         }
                         .show()
                 }
@@ -675,6 +952,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildIssueBody(
         tab: ReaderTab,
+        repo: String,
         text: String,
         pageTitle: String,
         pageUrl: String
@@ -682,7 +960,8 @@ class MainActivity : AppCompatActivity() {
         appendLine(text)
         appendLine()
         appendLine("---")
-        appendLine("- 탭: ${tab.title} (`${tab.repo}`)")
+        appendLine("- 탭: ${tab.title}")
+        appendLine("- 이슈 저장소: `$repo` (현재 URL에서 자동 감지)")
         appendLine("- 화면: $pageTitle")
         appendLine("- URL: $pageUrl")
         append("- 앱: 대구루 리더 v$versionName (Android)")
@@ -731,6 +1010,12 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------------------------------------------------------- 도우미
 
+    /** 앱을 닫는 뒤로가기 — 콜백을 끄고 시스템 기본 동작으로 넘긴다. */
+    private fun finishFromBack() {
+        backCallback.isEnabled = false
+        onBackPressedDispatcher.onBackPressed()
+    }
+
     /** 피드백 버튼 설명 — 지금 탭과, 버튼을 끌어 옮길 수 있다는 것까지 읽어 준다. */
     private fun feedbackDescription(tabTitle: String): String =
         getString(R.string.feedback) + " · " + tabTitle + " · " + getString(R.string.feedback_drag_hint)
@@ -763,11 +1048,8 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val PREFS_NAME = "daeguru_reader"
         private const val KEY_TOKEN = "github_token"
-        private const val FALLBACK_VERSION = "1.4"
+        private const val FALLBACK_VERSION = "1.5"
         private const val ABOUT_BLANK = "about:blank"
-
-        /** 게임 탭 id — 이 탭만 확대/새로고침 제스처를 끄고 WebGL 화면에 맞춘다. */
-        private const val ID_GAME = "game"
 
         /** 뒤로가기가 실제로 화면을 바꿨는지 확인하기까지 기다리는 시간. */
         private const val BACK_WATCHDOG_MS = 1400L
