@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -468,7 +469,31 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (startUrl != null) web.loadUrl(startUrl)
+        // v1.6 — 페이지 안을 누른 직후 잠깐 주소를 지켜본다.
+        // 보통은 doUpdateVisitedHistory가 오지만, 일부 SPA는 방문 기록 콜백 없이 해시만 바꿉니다.
+        // 손을 떼면 2초 동안 250ms마다 url을 비교해 상단 주소 줄을 맞춘다(터치 처리는 그대로 넘긴다).
+        web.setOnTouchListener { view, event ->
+            if (event.actionMasked == MotionEvent.ACTION_UP) watchUrlAfterTouch(view as WebView)
+            false
+        }
         return web
+    }
+
+    /** 탭(터치) 뒤 잠깐 동안 url 변화를 지켜보며 상단 제목·주소를 맞춘다. */
+    private fun watchUrlAfterTouch(web: WebView) {
+        var seen = webUrl(web)
+        var steps = 0
+        fun check() {
+            if (pages.getOrNull(current)?.web !== web) return
+            val now = webUrl(web)
+            if (now != seen) {
+                seen = now
+                refreshHeader(web)
+            }
+            steps++
+            if (steps < TOUCH_URL_WATCH_STEPS) web.postDelayed({ check() }, TOUCH_URL_WATCH_MS)
+        }
+        web.postDelayed({ check() }, TOUCH_URL_WATCH_MS)
     }
 
     /** 렌더 프로세스가 죽은 탭의 WebView를 새로 만든다. */
@@ -1279,5 +1304,9 @@ class MainActivity : AppCompatActivity() {
 
         /** 홈 이동 뒤 히스토리를 정리하기까지 기다리는 시간(같은 문서 이동은 로드 콜백이 없다). */
         private const val HISTORY_CLEAR_MS = 700L
+
+        /** 터치 직후 url을 지켜보는 간격·횟수(250ms × 8 ≈ 2초). */
+        private const val TOUCH_URL_WATCH_MS = 250L
+        private const val TOUCH_URL_WATCH_STEPS = 8
     }
 }

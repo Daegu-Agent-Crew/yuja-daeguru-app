@@ -63,7 +63,8 @@ Crew Comic · AI News · Paper Deck · Requests · **Hub** 통합 리더 + 피�
 - `https://daegu-agent-crew.github.io/creative-loop-engineering2/#/requests/req-42?tab=log` 처럼
   **쿼리·프래그먼트까지 그대로** 담습니다. 한 줄이라 길면 가운데를 줄여(`…`) 앞뒤를 함께 보여 줍니다.
 - 이 줄은 `onPageStarted`·`doUpdateVisitedHistory`·`onReceivedTitle`·`onPageFinished`마다 갱신됩니다.
-  해시 라우팅·SPA 내부 이동처럼 문서를 새로 열지 않는 클릭도 `doUpdateVisitedHistory`로 잡습니다.
+  해시 라우팅·SPA 내부 이동처럼 문서를 새로 열지 않는 클릭도 `doUpdateVisitedHistory`로 잡고,
+  방문 기록 콜백을 보내지 않는 SPA를 위해 **손을 뗀 뒤 2초 동안 250ms마다 주소를 한 번 더 비교**합니다.
 - 허브 카드 목록처럼 앱 안의 화면이면 `앱 안의 화면 · 복사할 주소가 없습니다`라고 알려 주고 복사 아이콘을 숨깁니다.
 
 ### 2. 제목·주소를 누르면 화면 정보 시트
@@ -79,7 +80,7 @@ Crew Comic · AI News · Paper Deck · Requests · **Hub** 통합 리더 + 피�
 
 ### 검증
 
-- JUnit + Robolectric **60개 테스트 통과**, `lintDebug` 통과(오류 0).
+- JUnit + Robolectric **61개 테스트 통과**, `lintDebug` 통과(오류 0).
 - 렌더 PNG: `yuja-daeguru-v16-pageinfo.png`(360dp)·`-hub.png`(허브 카드 목록)·`-320dp.png`·`-appbar.png`(주소가 바뀐 상단 바)
 - v1.5 기능(허브 런처 7장, 게임 몰입 모드, URL 자동 저장소 감지, 피드백 버튼 드래그)은 그대로 동작합니다.
 

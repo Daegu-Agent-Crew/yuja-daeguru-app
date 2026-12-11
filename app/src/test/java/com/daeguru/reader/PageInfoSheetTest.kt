@@ -230,6 +230,26 @@ class PageInfoSheetTest {
     }
 
     @Test
+    fun addressRowFollowsInPageTapEvenWithoutHistoryCallback() {
+        val activity = launch()
+        activity.selectTab(2) // AI 뉴스
+        val web = activity.currentWebView()!!
+        val inner = "https://daegu-agent-crew.github.io/ai-agent-news/#/post/2026-12-11"
+
+        // 최악의 경우 — SPA가 해시만 바꾸고 onPageStarted·doUpdateVisitedHistory 를 보내지 않는다.
+        val down = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 10f, 10f, 0)
+        val up = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_UP, 10f, 10f, 0)
+        web.dispatchTouchEvent(down)
+        web.dispatchTouchEvent(up)
+        web.loadUrl(inner)
+
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400))
+        assertEquals("손을 뗀 뒤 주소가 바뀌면 상단 주소 줄도 따라온다", inner, activity.topAddress())
+        down.recycle()
+        up.recycle()
+    }
+
+    @Test
     fun headerTitleFollowsDocumentTitle() {
         val activity = launch()
         val web = activity.currentWebView()!!
