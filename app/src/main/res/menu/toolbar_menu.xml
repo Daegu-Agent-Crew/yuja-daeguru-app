@@ -14,10 +14,18 @@
         android:title="@string/action_refresh"
         app:showAsAction="always" />
 
+    <!-- v1.6 — 지금 화면의 전체 제목·전체 주소를 보고 복사한다(제목·주소 줄을 눌러도 같은 시트가 열린다).
+         상단 제목이 길게 보이도록 둘째 줄 메뉴로 내린다. -->
+    <item
+        android:id="@+id/action_page_info"
+        android:icon="@drawable/ic_info"
+        android:title="@string/action_page_info"
+        app:showAsAction="never" />
+
     <item
         android:id="@+id/action_settings"
         android:icon="@drawable/ic_token"
         android:title="@string/action_settings"
-        app:showAsAction="always" />
+        app:showAsAction="never" />
 
 </menu>

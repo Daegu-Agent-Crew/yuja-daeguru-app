@@ -2,6 +2,8 @@ package com.daeguru.reader
 
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -25,6 +27,7 @@ import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
@@ -59,6 +62,16 @@ import java.util.concurrent.Executors
  *  - **URL 자동 저장소 감지** — 피드백 시트가 지금 URL에서 저장소를 알아낸다([RepoResolver]).
  *    허브에서 폴리마켓 랩을 보다가 눌러도 `polymarket-lab`으로 이슈가 간다.
  *
+ * v1.6 변경 — 상단 제목·주소를 누르면 그 화면의 전체 내용을 보고 주소를 복사한다:
+ *  - 앱바의 **부제가 지금 화면의 실제 주소**가 된다. 탭 이름만 보여 주던 v1.5와 달리, 페이지 안을 눌러
+ *    이동할 때마다 주소가 따라 바뀐다. 해시 라우팅(`#/requests`·`#/ep-3`)과 SPA(`history.pushState`)도
+ *    [WebViewClient.doUpdateVisitedHistory]로 잡고, 문서 제목은 [WebChromeClient.onReceivedTitle]로 받는다.
+ *  - 제목·주소 영역을 누르거나 ⓘ 버튼을 누르면 **화면 정보 시트**([ScreenInfo])가 열린다. 열 때마다
+ *    캐시가 아니라 지금 WebView의 `url`·`title`을 새로 읽는다.
+ *  - 시트에는 잘리지 않은 전체 제목, 쿼리·프래그먼트까지 그대로인 **전체 주소**(선택 가능), 연결 저장소,
+ *    **주소 복사**(ClipboardManager), 외부 브라우저로 열기가 들어간다. 허브 카드 목록처럼 앱 안의 화면은
+ *    복사할 주소가 없다고 알려 준다(카드를 고른 뒤에는 그 카드 주소를 보여 준다).
+ *
  * v1.4 변경 — 화면을 가리던 피드백 버튼을 끌어 옮길 수 있게 했다([FabDragger]):
  *  - slop 기준으로 탭과 드래그를 나눠, 끌고 난 뒤에는 피드백 시트가 열리지 않는다.
  *  - 버튼은 콘텐츠 영역(상단 바 아래 ~ 하단 탭 바 위) 안에서만 움직이고,
@@ -85,6 +98,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var appBar: View
     private lateinit var container: FrameLayout
     private lateinit var toolbar: MaterialToolbar
+    private lateinit var topAddressBar: View
+    private lateinit var topAddress: TextView
+    private lateinit var topCopy: View
     private lateinit var bottomTabs: BottomTabBar
     private lateinit var fab: FloatingActionButton
     private lateinit var exitButton: MaterialButton
@@ -113,6 +129,9 @@ class MainActivity : AppCompatActivity() {
 
     /** 허브 탭에서 지금 열어 둔 카드(카드 목록으로 돌아갈 때 제목을 되돌리기 위해). */
     private var hubCard: HubCard? = null
+
+    /** [WebChromeClient.onReceivedTitle]로 받은 문서 제목. `WebView.title`이 비어 있는 경우의 보조값. */
+    private val pageTitles = HashMap<WebView, String>()
 
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
 
@@ -173,6 +192,9 @@ class MainActivity : AppCompatActivity() {
         appBar = findViewById(R.id.app_bar)
         container = findViewById(R.id.web_container)
         toolbar = findViewById(R.id.toolbar)
+        topAddressBar = findViewById(R.id.top_address_bar)
+        topAddress = findViewById(R.id.text_top_address)
+        topCopy = findViewById(R.id.btn_top_copy)
         bottomTabs = findViewById(R.id.bottom_tabs)
         fab = findViewById(R.id.fab_feedback)
         exitButton = findViewById(R.id.btn_exit_immersive)
@@ -192,6 +214,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // v1.6 — 제목·주소 영역을 누르면 화면 정보 시트를 연다. XML의 foreground 리플이 터치 피드백을 준다.
+        toolbar.setOnClickListener { showPageInfo() }
+        topAddressBar.setOnClickListener { showPageInfo() }
+        topCopy.setOnClickListener { copyCurrentAddress() }
+
         // 상단 아이콘은 라이트·다크 테마 모두에서 보이도록 테마 색으로 직접 입힌다.
         tintToolbarIcons()
 
@@ -210,6 +237,10 @@ class MainActivity : AppCompatActivity() {
                     val page = pages[current]
                     // 허브 카드 목록이 보이는 중에는 새로고침할 웹페이지가 없다.
                     if (page.web.visibility == View.VISIBLE) page.web.reload()
+                    true
+                }
+                R.id.action_page_info -> {
+                    showPageInfo()
                     true
                 }
                 R.id.action_settings -> {
@@ -236,6 +267,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         hideCustomView()
+        pageTitles.clear()
         io.shutdown()
         pages.forEach { it.web.destroy() }
         pages.clear()
@@ -353,6 +385,13 @@ class MainActivity : AppCompatActivity() {
             override fun onHideCustomView() {
                 hideCustomView()
             }
+
+            // v1.6 — 문서 제목을 받을 때마다 상단 제목을 갱신한다(SPA는 로드 없이 제목만 바꾸기도 한다).
+            override fun onReceivedTitle(view: WebView, title: String?) {
+                super.onReceivedTitle(view, title)
+                if (title.isNullOrBlank()) pageTitles.remove(view) else pageTitles[view] = title
+                refreshHeader(view)
+            }
         }
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
@@ -378,11 +417,15 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                refreshHeader(view)
                 refreshNavState(view)
             }
 
+            // v1.6 — 해시 라우팅(#/requests)·SPA(history.pushState) 이동은 문서를 새로 열지 않아도
+            // 여기로 온다. 주소창 대신 앱바 부제를 쓰는 앱이므로, 이 순간 상단 주소를 따라 바꿔 준다.
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
+                refreshHeader(view)
                 refreshNavState(view)
             }
 
@@ -394,6 +437,7 @@ class MainActivity : AppCompatActivity() {
                     pendingHistoryClear = null
                     view.clearHistory()
                 }
+                refreshHeader(view)
                 refreshNavState(view)
             }
 
@@ -453,18 +497,11 @@ class MainActivity : AppCompatActivity() {
         pages.forEachIndexed { i, page ->
             page.refresh.visibility = if (i == index) View.VISIBLE else View.GONE
         }
-        val tab = TABS[index]
-        toolbar.title = tab.title
-        toolbar.subtitle = tab.subtitle
-        // 허브 탭으로 돌아왔을 때 카드 화면이 열려 있으면 그 카드 제목을 유지한다.
-        val page = pages[index]
-        val shownCard = hubCard
-        if (tab.isHub && shownCard != null && page.web.visibility == View.VISIBLE) {
-            toolbar.title = shownCard.title
-            toolbar.subtitle = "${shownCard.emoji} ${shownCard.repo}"
-        }
         bottomTabs.select(index)
-        fab.contentDescription = feedbackDescription(tab.title)
+        fab.contentDescription = feedbackDescription(TABS[index].title)
+        // v1.6 — 탭 이름이 아니라 지금 그 탭의 WebView가 실제로 보여 주는 제목·주소를 상단에 올린다.
+        // (허브 카드 화면이면 카드 제목, 아직 로드 전이면 탭 이름과 탭 첫 화면 주소.)
+        refreshHeader()
         // 탭을 옮기면 몰입 모드 선택은 초기화한다(같은 게임 탭으로 돌아오면 다시 몰입).
         immersiveOptOutId = null
         syncImmersive()
@@ -480,8 +517,7 @@ class MainActivity : AppCompatActivity() {
         hubCard = null
         hub.visibility = View.VISIBLE
         page.web.visibility = View.GONE
-        toolbar.title = page.tab.title
-        toolbar.subtitle = page.tab.subtitle
+        refreshHeader()
         immersiveOptOutId = null
         setImmersiveChrome(false)
         updateNavState()
@@ -494,14 +530,14 @@ class MainActivity : AppCompatActivity() {
         hubCard = card
         hub.visibility = View.GONE
         page.web.visibility = View.VISIBLE
-
-        toolbar.title = card.title
-        toolbar.subtitle = "${card.emoji} ${card.repo}"
         immersiveOptOutId = null
 
         // 카드 하나하나가 시작점이 되게 히스토리를 비운다 → ← 는 카드 목록으로 나간다.
         pendingHistoryClear = page.web
         page.web.loadUrl(card.url)
+
+        // 누른 순간 바로 카드의 제목·주소를 올린다(로드가 끝나면 문서 제목으로 다시 갱신된다).
+        refreshHeader()
 
         Snackbar.make(container, getString(R.string.hub_opened, card.title), Snackbar.LENGTH_SHORT).show()
         // 콜백을 기다리지 않고 바로 몰입 여부를 반영한다(게임이면 즉시 풀스크린).
@@ -662,9 +698,74 @@ class MainActivity : AppCompatActivity() {
     /** 상단 뒤로가기 버튼 설명을 현재 탭의 웹뷰 히스토리에 맞춘다. */
     private fun refreshNavState(web: WebView) {
         if (pages.getOrNull(current)?.web !== web) return
+        refreshHeader(web)
         syncImmersive()
         updateNavState()
     }
+
+    // ---------------------------------------------------------------- 상단 제목·주소 (v1.6)
+
+    /**
+     * 앱바 제목과 **주소 줄**을 지금 화면에 맞춘다.
+     *
+     * 주소 줄은 탭 설명이 아니라 **지금 보고 있는 페이지의 실제 주소**다(쿼리·프래그먼트까지).
+     * 페이지 안을 눌러 이동할 때마다 — 해시 라우팅·SPA 이동도 — 이 함수가 불리므로 주소가 따라 바뀐다.
+     * 값은 [currentScreenInfo] 한 곳에서 계산해 시트와 같은 내용을 보여 준다.
+     *
+     * @param web 이 이벤트를 보낸 WebView. 지금 탭의 것이 아니면 무시한다(백그라운드 탭 이벤트 방지).
+     */
+    private fun refreshHeader(web: WebView? = null) {
+        if (web != null && pages.getOrNull(current)?.web !== web) return
+        if (pages.isEmpty()) return
+
+        val info = currentScreenInfo()
+        toolbar.title = info.title
+
+        val address = info.address
+        if (address.isNullOrBlank()) {
+            // 허브 카드 목록처럼 앱 안의 화면 — 주소 대신 그 사실을 보여 주고 복사 아이콘은 숨긴다.
+            topAddress.text = getString(R.string.top_address_none)
+            topAddress.alpha = 0.75f
+            topCopy.visibility = View.GONE
+        } else {
+            topAddress.text = address
+            topAddress.alpha = 1f
+            topCopy.visibility = View.VISIBLE
+        }
+        topAddressBar.contentDescription =
+            getString(R.string.top_address_open) + " · " + topAddress.text
+    }
+
+    /** 주소 줄의 복사 아이콘 — 시트를 열지 않고 바로 클립보드로 넣는다. */
+    internal fun copyCurrentAddress() {
+        val address = currentScreenInfo().address
+        if (address.isNullOrBlank()) {
+            Snackbar.make(container, R.string.top_address_none, Snackbar.LENGTH_SHORT).show()
+            return
+        }
+        if (copyAddressToClipboard(address)) {
+            Snackbar.make(container, R.string.page_info_copied_toast, Snackbar.LENGTH_SHORT).show()
+        } else {
+            Snackbar.make(container, R.string.page_info_copy_failed, Snackbar.LENGTH_LONG).show()
+        }
+    }
+
+    /** 지금 문서 제목 — [WebChromeClient.onReceivedTitle]로 받은 값, 없으면 WebView.title. */
+    private fun documentTitle(web: WebView?): String? {
+        if (web == null) return null
+        val fromCallback = pageTitles[web]?.trim().orEmpty()
+        if (fromCallback.isNotEmpty()) return fromCallback.takeIf { !looksLikeUrl(it) }
+        val fromView = try {
+            web.title?.trim().orEmpty()
+        } catch (e: Exception) {
+            ""
+        }
+        // 제목 대신 주소를 돌려 주는 경우(하네스·제목이 없는 문서)는 제목으로 보지 않는다.
+        return fromView.takeIf { it.isNotEmpty() && !looksLikeUrl(it) }
+    }
+
+    private fun looksLikeUrl(value: String): Boolean =
+        value.startsWith("http://") || value.startsWith("https://") || value.startsWith("about:")
 
     private fun updateNavState() {
         val page = pages.getOrNull(current) ?: return
@@ -803,8 +904,7 @@ class MainActivity : AppCompatActivity() {
     // ---------------------------------------------------------------- 아이콘 색
 
     private fun tintToolbarIcons() {
-        listOf(R.id.action_home, R.id.action_refresh, R.id.action_settings).forEach { id ->
-            val item = toolbar.menu.findItem(id) ?: return@forEach
+        listOf(R.id.action_home, R.id.action_refresh, R.id.action_page_info, R.id.action_settings).forEach { id ->            val item = toolbar.menu.findItem(id) ?: return@forEach
             val icon = item.icon?.mutate() ?: return@forEach
             DrawableCompat.setTintList(icon, iconTint())
             item.icon = icon
@@ -820,6 +920,129 @@ class MainActivity : AppCompatActivity() {
     private fun iconTint(): ColorStateList = ColorStateList.valueOf(
         MaterialColors.getColor(toolbar, com.google.android.material.R.attr.colorOnSurface)
     )
+
+    // ---------------------------------------------------------------- 화면 정보 · 주소 복사 (v1.6)
+
+    /**
+     * 지금 화면의 상세 값. 시트를 열 때마다 **지금 WebView의 url·title을 새로 읽는다**(캐시를 쓰지 않는다).
+     * 그래서 페이지 안에서 해시·SPA로 이동한 직후에 열어도 최신 풀 경로가 나온다.
+     */
+    internal fun currentScreenInfo(): ScreenInfo {
+        val page = pages.getOrNull(current)
+        val tab = page?.tab ?: TABS[current]
+        val webVisible = page != null && page.web.visibility == View.VISIBLE
+        val card = hubCard?.takeIf { webVisible }
+        return ScreenInfoResolver.resolve(
+            ScreenSource(
+                tabTitle = tab.title,
+                tabUrl = tab.url,
+                tabRepo = tab.repo,
+                isHub = tab.isHub,
+                // 허브 카드 목록이 보이는 중에는 WebView가 이전 카드 주소를 들고 있을 뿐이므로 넘기지 않는다.
+                webUrl = if (webVisible) webUrl(page!!.web) else null,
+                webTitle = if (webVisible) documentTitle(page!!.web) else null,
+                hubCardTitle = card?.title,
+                hubCardUrl = card?.url
+            )
+        )
+    }
+
+    /** 상단 제목·주소를 누르거나 ⓘ 를 누를 때 — 상세 시트를 연다. */
+    internal fun showPageInfo() {
+        if (pages.isEmpty()) return
+        refreshHeader()
+        showPageInfoSheet(currentScreenInfo())
+    }
+
+    private fun showPageInfoSheet(info: ScreenInfo) {
+        val dialog = BottomSheetDialog(this)
+        val view = layoutInflater.inflate(R.layout.sheet_page_info, null)
+        dialog.setContentView(view)
+
+        val title = view.findViewById<TextView>(R.id.text_info_title)
+        val sub = view.findViewById<TextView>(R.id.text_info_page_title)
+        val meta = view.findViewById<TextView>(R.id.text_info_meta)
+        val label = view.findViewById<TextView>(R.id.label_info_address)
+        val addressCard = view.findViewById<View>(R.id.card_info_address)
+        val address = view.findViewById<TextView>(R.id.text_info_address)
+        val note = view.findViewById<TextView>(R.id.text_info_note)
+        val copy = view.findViewById<MaterialButton>(R.id.btn_copy_address)
+        val open = view.findViewById<MaterialButton>(R.id.btn_open_address)
+        val copied = view.findViewById<TextView>(R.id.text_info_copied)
+
+        // 전체 제목 — 잘리지 않도록 줄 수 제한 없이, 길게 눌러 선택할 수 있게(레이아웃에서 설정).
+        title.text = info.title
+        if (info.cardTitle != null) {
+            sub.text = getString(R.string.page_info_card, info.cardTitle)
+            sub.visibility = View.VISIBLE
+        } else {
+            sub.visibility = View.GONE
+        }
+
+        val source = if (info.repoFromUrl) {
+            getString(R.string.page_info_repo_detected)
+        } else {
+            getString(R.string.page_info_repo_tab)
+        }
+        meta.text = getString(
+            R.string.page_info_where,
+            getString(R.string.page_info_tab, info.tabTitle),
+            info.repo,
+            source
+        )
+
+        val url = info.address
+        if (url.isNullOrBlank()) {
+            label.visibility = View.GONE
+            addressCard.visibility = View.GONE
+            open.visibility = View.GONE
+            copy.isEnabled = false
+            copy.alpha = 0.5f
+        } else {
+            // 전체 주소 — 쿼리·프래그먼트까지 생략 없이, 선택할 수 있게 그대로 넣는다.
+            address.text = url
+            label.visibility = View.VISIBLE
+            addressCard.visibility = View.VISIBLE
+            open.visibility = View.VISIBLE
+            copy.isEnabled = true
+            copy.alpha = 1f
+        }
+        val noteText = info.addressNote
+        note.text = noteText.orEmpty()
+        note.visibility = if (noteText.isNullOrBlank()) View.GONE else View.VISIBLE
+        copied.visibility = View.GONE
+
+        copy.setOnClickListener {
+            val target = info.address ?: return@setOnClickListener
+            if (copyAddressToClipboard(target)) {
+                copied.visibility = View.VISIBLE
+                // Android 13부터는 시스템이 클립보드 복사 알림을 직접 띄우므로 토스트는 그 전 버전에서만.
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    Toast.makeText(this, R.string.page_info_copied_toast, Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                copied.visibility = View.GONE
+                Snackbar.make(container, R.string.page_info_copy_failed, Snackbar.LENGTH_LONG).show()
+            }
+        }
+        open.setOnClickListener {
+            info.address?.let { openExternal(Uri.parse(it)) }
+        }
+        dialog.show()
+    }
+
+    /** 전체 주소를 클립보드에 넣는다. */
+    internal fun copyAddressToClipboard(url: String): Boolean {
+        val manager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        return try {
+            manager.setPrimaryClip(
+                ClipData.newPlainText(getString(R.string.page_info_clip_label), url)
+            )
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
 
     // ---------------------------------------------------------------- 피드백 시트
 
@@ -1048,7 +1271,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val PREFS_NAME = "daeguru_reader"
         private const val KEY_TOKEN = "github_token"
-        private const val FALLBACK_VERSION = "1.5"
+        private const val FALLBACK_VERSION = "1.6"
         private const val ABOUT_BLANK = "about:blank"
 
         /** 뒤로가기가 실제로 화면을 바꿨는지 확인하기까지 기다리는 시간. */

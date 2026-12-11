@@ -16,6 +16,24 @@
     <string name="hub_games_note">게임 화면에서는 상단 바·하단 탭이 자동으로 숨겨집니다. 오른쪽 위 복귀 버튼이나 뒤로가기로 빠져나옵니다.</string>
     <string name="hub_section_tabs">기본 리더 탭</string>
 
+    <!-- v1.6 — 상단 제목·주소 상세와 주소 복사 -->
+    <string name="action_page_info">화면 정보 · 주소 복사</string>
+    <string name="page_info_title">화면 정보</string>
+    <string name="page_info_full_address">전체 주소</string>
+    <string name="page_info_repo_detected">URL에서 감지</string>
+    <string name="page_info_repo_tab">탭 기본값</string>
+    <string name="page_info_copy">주소 복사</string>
+    <string name="page_info_copied">✓ 주소를 클립보드에 복사했습니다</string>
+    <string name="page_info_copied_toast">주소를 클립보드에 복사했습니다</string>
+    <string name="page_info_copy_failed">주소를 복사하지 못했습니다</string>
+    <string name="page_info_open">외부 브라우저로 열기</string>
+    <string name="page_info_clip_label">대구루 리더 주소</string>
+    <string name="top_address_none">앱 안의 화면 · 복사할 주소가 없습니다</string>
+    <string name="top_address_open">화면 정보 열기</string>
+    <string name="page_info_card">카드 · %1$s</string>
+    <string name="page_info_tab">탭 · %1$s</string>
+    <string name="page_info_where">%1$s · %2$s (%3$s)</string>
+
     <string name="exit_immersive">✕ 복귀</string>
     <string name="immersive_hint">몰입 모드 · 복귀 버튼이나 뒤로가기로 나갑니다</string>
     <string name="immersive_exited">몰입 모드를 나왔습니다</string>
